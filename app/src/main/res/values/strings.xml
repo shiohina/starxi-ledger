@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">星汐账本</string>
+    <string name="notification_listener_label">星汐账本自动记账监听</string>
+    <string name="accessibility_service_label">星汐账本支付页兜底识别</string>
+    <string name="accessibility_service_description">仅在微信与支付宝的支付完成页面提取金额与商户用于纯本地记账，不会读取聊天内容，且本应用无网络权限。</string>
+</resources>

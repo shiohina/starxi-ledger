@@ -1,0 +1,41 @@
+# Android / IntelliJ
+*.iml
+.idea/
+.idea
+/.idea/caches
+/.idea/libraries
+/.idea/modules.xml
+/.idea/workspace.xml
+/.idea/navEditor.xml
+/.idea/assetWizardSettings.xml
+/captures
+.externalNativeBuild
+.cxx
+
+# Gradle
+.gradle/
+build/
+**/build/
+local.properties
+**/local.properties
+
+# Kotlin / Java
+*.class
+*.jar
+*.war
+*.apk
+*.aab
+.kotlin/
+out/
+
+# Signing keys（绝不提交签名密钥）
+*.keystore
+*.jks
+!debug.keystore
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Local friendly APK copy
+dist/
