@@ -3,22 +3,37 @@ package com.starxi.meowledger.voice
 import android.content.Context
 import android.media.AudioAttributes
 import android.media.MediaPlayer
+import android.os.Bundle
 import android.speech.tts.TextToSpeech
+import android.speech.tts.Voice
 import com.starxi.meowledger.data.LedgerSettings
 import com.starxi.meowledger.data.MoneyFormat
 import com.starxi.meowledger.data.PaymentChannel
 import com.starxi.meowledger.data.TransactionEntity
 import com.starxi.meowledger.data.TransactionType
+import com.starxi.meowledger.data.VoiceConfig
 import java.io.File
+import java.util.Calendar
 import java.util.Locale
 
 class VoiceFeedbackManager(context: Context) {
     private val appContext = context.applicationContext
     private var tts: TextToSpeech? = null
+
     @Volatile
     private var ttsReady = false
     private var mediaPlayer: MediaPlayer? = null
-    private var pendingUtterance: Triple<String, Float, Float>? = null
+    private var pendingUtterance: PendingSpeech? = null
+
+    data class VoiceOption(val name: String, val label: String)
+
+    private data class PendingSpeech(
+        val text: String,
+        val voiceName: String,
+        val volume: Float,
+        val pitch: Float,
+        val speed: Float
+    )
 
     private fun ensureTtsInitialized() {
         if (tts != null) return
@@ -27,76 +42,116 @@ class VoiceFeedbackManager(context: Context) {
                 val res = tts?.setLanguage(Locale.CHINA)
                 ttsReady = res != TextToSpeech.LANG_MISSING_DATA && res != TextToSpeech.LANG_NOT_SUPPORTED
                 if (ttsReady) {
-                    pendingUtterance?.let { (text, pitch, speed) ->
+                    pendingUtterance?.let { pending ->
                         pendingUtterance = null
-                        speakNow(text, pitch, speed)
+                        speakNow(pending)
                     }
                 }
             }
         }
     }
 
+    fun listChineseVoices(): List<VoiceOption> {
+        ensureTtsInitialized()
+        val engine = tts ?: return emptyList()
+        return try {
+            val voices: Set<Voice> = engine.voices ?: emptySet()
+            voices.asSequence()
+                .filter { v ->
+                    if (v.isNetworkConnectionRequired) return@filter false
+                    val lang = v.locale?.language.orEmpty()
+                    lang.equals("zh", ignoreCase = true) || lang.startsWith("cmn", ignoreCase = true)
+                }
+                .distinctBy { it.name }
+                .sortedBy { it.name }
+                .map { v ->
+                    val loc = v.locale
+                    val region = when (loc?.country.orEmpty()) {
+                        "CN" -> "大陆"
+                        "TW" -> "台湾"
+                        "HK" -> "香港"
+                        "SG" -> "新加坡"
+                        else -> loc?.displayLanguage?.ifBlank { "中文" } ?: "中文"
+                    }
+                    val tail = v.name.substringAfterLast('.')
+                    val shortCode = if (tail.length <= 20) tail else v.name.takeLast(20)
+                    VoiceOption(
+                        name = v.name,
+                        label = "中文($region) · $shortCode"
+                    )
+                }
+                .toList()
+        } catch (_: Exception) {
+            emptyList()
+        }
+    }
+
     fun announceTransaction(
         tx: TransactionEntity,
         settings: LedgerSettings,
-        budgetWarningTriggered: Boolean
+        budgetWarningTriggered: Boolean,
+        isAuto: Boolean = true
     ) {
         val voice = settings.voice
-
-        // 1. Check custom audio clip priority: budget alert > income > expense
-        val customPath = when {
-            budgetWarningTriggered && voice.customBudgetAlertAudioPath.isNotBlank() ->
-                voice.customBudgetAlertAudioPath
-            tx.type == TransactionType.INCOME && voice.customIncomeAudioPath.isNotBlank() ->
-                voice.customIncomeAudioPath
-            tx.type == TransactionType.EXPENSE && voice.customExpenseAudioPath.isNotBlank() ->
-                voice.customExpenseAudioPath
-            else -> ""
-        }
-
-        if (customPath.isNotBlank() && playAudioFile(customPath)) {
+        val currentHour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+        if (!VoiceTemplateEngine.shouldAnnounce(voice, tx.type, isAuto, budgetWarningTriggered, currentHour)) {
             return
         }
 
-        // 2. Fallback to offline local Android TTS if enabled
+        // 1. 自定义角色语音包优先：仅当开启预算预警时优先放预警音轨，其次收入 / 支出池内随机挑一条有效音频
+        val fallbackPool = if (tx.type == TransactionType.INCOME) voice.incomeAudioPaths else voice.expenseAudioPaths
+        if (budgetWarningTriggered && voice.triggerBudgetAlert) {
+            if (tryPlayRandomFrom(voice.budgetAlertAudioPaths, voice.volume)) return
+        }
+        if (tryPlayRandomFrom(fallbackPool, voice.volume)) return
+
+        // 2. 无可用自定义音频且开启 TTS 时走本机离线 TTS
         if (!voice.ttsEnabled) return
 
-        val spokenMoney = MoneyFormat.centsToSpokenChinese(tx.amountCents)
-        val direction = if (tx.type == TransactionType.INCOME) "收入" else "支出"
-        val channelName = if (tx.channel == PaymentChannel.MANUAL) "" else PaymentChannel.label(tx.channel)
-        val companion = settings.skin.companionName.ifBlank { "汐" }
-        val userTitle = settings.skin.userTitle.ifBlank { "主人" }
-
-        val text = if (settings.animeCompanionMode) {
-            when {
-                budgetWarningTriggered ->
-                    "喂喂${userTitle}，本月预算快见底啦，刚刚${channelName}${direction}${spokenMoney}，分类${tx.category}"
-                tx.type == TransactionType.INCOME ->
-                    "回血啦${userTitle}，${companion}记好${channelName}${direction}${spokenMoney}，分类${tx.category}"
-                else ->
-                    "${companion}记好啦，${channelName}${direction}${spokenMoney}，分类${tx.category}"
-            }
-        } else {
-            "已记录${channelName}${direction}${spokenMoney}，分类${tx.category}"
-        }
-
-        speak(text, voice.ttsPitch, voice.ttsSpeed)
+        val template = voice.customTemplate.ifBlank { VoiceTemplateEngine.presetTemplate(voice.templateStyle) }
+        val text = VoiceTemplateEngine.render(
+            template = template,
+            companionName = settings.skin.companionName.ifBlank { "汐" },
+            userTitle = settings.skin.userTitle.ifBlank { "主人" },
+            channelLabel = if (tx.channel == PaymentChannel.MANUAL) "" else PaymentChannel.label(tx.channel),
+            amountText = MoneyFormat.centsToSpokenChinese(tx.amountCents),
+            category = tx.category,
+            merchant = tx.merchant
+        )
+        speak(text, voice)
     }
 
     fun previewTts(settings: LedgerSettings) {
-        val companion = settings.skin.companionName.ifBlank { "汐" }
-        val userTitle = settings.skin.userTitle.ifBlank { "主人" }
-        val sample = if (settings.animeCompanionMode) {
-            "${companion}记好啦，${userTitle}今天喝瑞幸咖啡支出十八块五，分类奶茶零食喵"
-        } else {
-            "已记录微信支付支出十八块五，分类奶茶零食"
-        }
-        speak(sample, settings.voice.ttsPitch, settings.voice.ttsSpeed)
+        val voice = settings.voice
+        val template = voice.customTemplate.ifBlank { VoiceTemplateEngine.presetTemplate(voice.templateStyle) }
+        val text = VoiceTemplateEngine.render(
+            template = template,
+            companionName = settings.skin.companionName.ifBlank { "汐" },
+            userTitle = settings.skin.userTitle.ifBlank { "主人" },
+            channelLabel = PaymentChannel.label(PaymentChannel.WECHAT),
+            amountText = MoneyFormat.centsToSpokenChinese(1850L),
+            category = "奶茶零食",
+            merchant = "瑞幸咖啡"
+        )
+        // 试听不受开关或免打扰时段限制，方便随时调音色与台词
+        speak(text, voice)
     }
 
-    fun playAudioFile(path: String): Boolean {
+    private fun tryPlayRandomFrom(paths: List<String>, volume: Float): Boolean {
+        val valid = paths.filter { p ->
+            p.isNotBlank() && runCatching { File(p).let { it.isFile && it.canRead() } }.getOrDefault(false)
+        }
+        if (valid.isEmpty()) return false
+        for (candidate in valid.shuffled()) {
+            if (playAudioFile(candidate, volume)) return true
+        }
+        return false
+    }
+
+    fun playAudioFile(path: String, volume: Float = 0.85f): Boolean {
         val file = File(path)
         if (!file.exists() || !file.canRead()) return false
+        val vol = volume.coerceIn(0f, 1f)
         return try {
             stopMediaPlayer()
             val mp = MediaPlayer().apply {
@@ -112,6 +167,7 @@ class VoiceFeedbackManager(context: Context) {
                     if (mediaPlayer === player) mediaPlayer = null
                 }
                 prepare()
+                setVolume(vol, vol)
                 start()
             }
             mediaPlayer = mp
@@ -122,20 +178,35 @@ class VoiceFeedbackManager(context: Context) {
         }
     }
 
-    private fun speak(text: String, pitch: Float, speed: Float) {
+    private fun speak(text: String, voice: VoiceConfig) {
+        speak(PendingSpeech(text, voice.voiceName, voice.volume, voice.ttsPitch, voice.ttsSpeed))
+    }
+
+    private fun speak(request: PendingSpeech) {
         ensureTtsInitialized()
         if (ttsReady) {
-            speakNow(text, pitch, speed)
+            speakNow(request)
         } else {
-            pendingUtterance = Triple(text, pitch, speed)
+            pendingUtterance = request
         }
     }
 
-    private fun speakNow(text: String, pitch: Float, speed: Float) {
+    private fun speakNow(request: PendingSpeech) {
         val engine = tts ?: return
-        engine.setPitch(pitch.coerceIn(0.6f, 1.8f))
-        engine.setSpeechRate(speed.coerceIn(0.6f, 1.8f))
-        engine.speak(text, TextToSpeech.QUEUE_FLUSH, null, "starxi_${System.currentTimeMillis()}")
+        try {
+            if (request.voiceName.isNotBlank()) {
+                val selected = engine.voices?.firstOrNull { it.name == request.voiceName }
+                if (selected != null) engine.voice = selected
+            }
+            engine.setPitch(request.pitch.coerceIn(0.6f, 1.8f))
+            engine.setSpeechRate(request.speed.coerceIn(0.6f, 1.8f))
+            val params = Bundle().apply {
+                putFloat(TextToSpeech.Engine.KEY_PARAM_VOLUME, request.volume.coerceIn(0f, 1f))
+            }
+            engine.speak(request.text, TextToSpeech.QUEUE_FLUSH, params, "starxi_${System.currentTimeMillis()}")
+        } catch (_: Exception) {
+            // TTS 引擎异常时静默忽略，入账通知仍会正常提示。
+        }
     }
 
     private fun stopMediaPlayer() {

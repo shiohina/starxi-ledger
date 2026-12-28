@@ -12,16 +12,17 @@ import com.starxi.meowledger.data.CustomSkinConfig
 import com.starxi.meowledger.data.LedgerSettings
 import com.starxi.meowledger.data.LocalAssetStorage
 import com.starxi.meowledger.data.MoneyFormat
-import com.starxi.meowledger.data.RecordSource
 import com.starxi.meowledger.data.SkinPreset
 import com.starxi.meowledger.data.ThemeMode
 import com.starxi.meowledger.data.TransactionEntity
-import com.starxi.meowledger.parser.CategoryClassifier
+import com.starxi.meowledger.data.VoiceConfig
 import com.starxi.meowledger.parser.ParseOutcome
-import com.starxi.meowledger.parser.VoiceExpenseParser
+import com.starxi.meowledger.service.KeepAliveForegroundService
 import com.starxi.meowledger.service.PermissionChecker
 import com.starxi.meowledger.service.PermissionHealth
+import com.starxi.meowledger.voice.VoiceFeedbackManager
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -65,6 +66,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _permissionHealth = MutableStateFlow(PermissionChecker.inspect(app))
     val permissionHealth: StateFlow<PermissionHealth> = _permissionHealth.asStateFlow()
 
+    private val _availableVoices = MutableStateFlow<List<VoiceFeedbackManager.VoiceOption>>(emptyList())
+    val availableVoices: StateFlow<List<VoiceFeedbackManager.VoiceOption>> = _availableVoices.asStateFlow()
+
     private val _sandboxResult = MutableStateFlow<SandboxResult?>(null)
     val sandboxResult: StateFlow<SandboxResult?> = _sandboxResult.asStateFlow()
 
@@ -74,14 +78,34 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _editingTransaction = MutableStateFlow<TransactionEntity?>(null)
     val editingTransaction: StateFlow<TransactionEntity?> = _editingTransaction.asStateFlow()
 
-    private val _prefillTransaction = MutableStateFlow<TransactionEntity?>(null)
-    val prefillTransaction: StateFlow<TransactionEntity?> = _prefillTransaction.asStateFlow()
-
     private val _showEditorSheet = MutableStateFlow(false)
     val showEditorSheet: StateFlow<Boolean> = _showEditorSheet.asStateFlow()
 
+    private val _confettiTrigger = MutableStateFlow(0)
+    val confettiTrigger: StateFlow<Int> = _confettiTrigger.asStateFlow()
+
+    init {
+        refreshVoices()
+        if (prefs.settings.value.keepAliveForegroundEnabled) {
+            KeepAliveForegroundService.start(app)
+        }
+    }
+
     fun refreshPermissions() {
         _permissionHealth.value = PermissionChecker.inspect(app)
+    }
+
+    fun refreshVoices() {
+        viewModelScope.launch {
+            val first = app.voiceManager.listChineseVoices()
+            if (first.isNotEmpty()) {
+                _availableVoices.value = first
+            } else {
+                // Give TTS engine a moment to initialize on cold start
+                delay(900L)
+                _availableVoices.value = app.voiceManager.listChineseVoices()
+            }
+        }
     }
 
     fun clearSnackbar() {
@@ -103,15 +127,13 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         _selectedYearMonth.value = cal.get(Calendar.YEAR) to (cal.get(Calendar.MONTH) + 1)
     }
 
-    fun openAddSheet(prefill: TransactionEntity? = null) {
+    fun openAddSheet() {
         _editingTransaction.value = null
-        _prefillTransaction.value = prefill
         _showEditorSheet.value = true
     }
 
     fun openEditSheet(tx: TransactionEntity) {
         _editingTransaction.value = tx
-        _prefillTransaction.value = null
         _showEditorSheet.value = true
     }
 
@@ -119,23 +141,21 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         if (txId <= 0L) return
         viewModelScope.launch {
             val tx = repo.getTransactionById(txId)
-            if (tx != null) {
-                openEditSheet(tx)
-            }
+            if (tx != null) openEditSheet(tx)
         }
     }
 
     fun closeEditorSheet() {
         _showEditorSheet.value = false
         _editingTransaction.value = null
-        _prefillTransaction.value = null
     }
 
     fun saveTransaction(tx: TransactionEntity) {
         viewModelScope.launch {
             if (tx.id == 0L) {
                 repo.addManualOrVoiceTransaction(tx, announceVoice = true)
-                postMessage("已记入账本：${MoneyFormat.formatYuanSymbol(tx.amountCents)}（${tx.category}）")
+                _confettiTrigger.value += 1
+                postMessage("已记入星汐账本：${MoneyFormat.formatYuanSymbol(tx.amountCents)}（${tx.category}）")
             } else {
                 repo.updateTransaction(tx)
                 postMessage("账单修改已保存")
@@ -150,28 +170,6 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             closeEditorSheet()
             postMessage("已删除该笔记录")
         }
-    }
-
-    fun handleVoiceSpokenText(spokenText: String) {
-        val cleaned = spokenText.trim()
-        if (cleaned.isEmpty()) return
-        val currentRules = rules.value.ifEmpty { CategoryClassifier.defaultBuiltInRules }
-        val parsed = VoiceExpenseParser.parse(cleaned, currentRules)
-        if (parsed == null) {
-            postMessage("没听清金额喔：「$cleaned」，试试说“午饭二十八块五”")
-            return
-        }
-        val prefill = TransactionEntity(
-            amountCents = parsed.amountCents,
-            type = parsed.type,
-            category = parsed.category,
-            merchant = parsed.merchant,
-            note = parsed.note,
-            channel = parsed.channel,
-            source = RecordSource.VOICE
-        )
-        openAddSheet(prefill = prefill)
-        postMessage("语音识别成功：${MoneyFormat.formatYuanSymbol(parsed.amountCents)} · ${parsed.category}")
     }
 
     fun addCustomRule(keyword: String, category: String, type: String) {
@@ -202,7 +200,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 is ParseOutcome.Matched -> {
                     val p = outcome.payment
                     SandboxResult(
-                        statusLabel = "识别成功",
+                        statusLabel = "✦ 识别成功",
                         detail = "金额 ${MoneyFormat.formatYuanSymbol(p.amountCents)} | " +
                             "类型 ${if (p.type == "INCOME") "收入" else "支出"} | " +
                             "商户 ${p.merchant} | 自动分类 ${category ?: "其他"}",
@@ -215,13 +213,33 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    // Settings & Preferences
+    fun simulateAutoNotification(packageName: String, title: String, text: String) {
+        viewModelScope.launch {
+            runSandboxTest(packageName, title, text)
+            repo.processAutoNotification(packageName, title, text)
+            _confettiTrigger.value += 1
+            postMessage("已触发模拟自动记账流程")
+        }
+    }
+
+    // Settings & Keep-Alive
     fun setAutoNotificationEnabled(enabled: Boolean) = prefs.update { it.copy(autoNotificationEnabled = enabled) }
     fun setAutoAccessibilityEnabled(enabled: Boolean) = prefs.update { it.copy(autoAccessibilityEnabled = enabled) }
     fun setAutoEntryMode(mode: AutoEntryMode) = prefs.update { it.copy(autoEntryMode = mode) }
     fun setAnimeCompanionMode(enabled: Boolean) = prefs.update { it.copy(animeCompanionMode = enabled) }
     fun setIgnoreInternalTransfer(enabled: Boolean) = prefs.update { it.copy(ignoreInternalTransfer = enabled) }
     fun setThemeMode(mode: ThemeMode) = prefs.update { it.copy(themeMode = mode) }
+
+    fun setKeepAliveForegroundEnabled(enabled: Boolean) {
+        prefs.update { it.copy(keepAliveForegroundEnabled = enabled) }
+        if (enabled) {
+            KeepAliveForegroundService.start(app)
+            postMessage("已开启常驻轻保活守护")
+        } else {
+            KeepAliveForegroundService.stop(app)
+            postMessage("已关闭常驻轻保活守护")
+        }
+    }
 
     fun setMonthlyBudgetYuan(yuanText: String) {
         val cents = MoneyFormat.parseToCents(yuanText)
@@ -230,7 +248,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             return
         }
         prefs.update { it.copy(monthlyBudgetCents = cents) }
-        postMessage("月度预算已设为 ${MoneyFormat.formatYuanSymbol(cents)}")
+        postMessage("月度星能预算已设为 ${MoneyFormat.formatYuanSymbol(cents)}")
     }
 
     // Skin customization
@@ -273,7 +291,7 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val old = prefs.settings.value.skin.wallpaperPath
         LocalAssetStorage.deleteFileIfExists(old)
         prefs.update { it.copy(skin = it.skin.copy(wallpaperPath = "")) }
-        postMessage("已清除自定义壁纸")
+        postMessage("已恢复纯色星空底")
     }
 
     fun importCustomAvatar(uri: Uri) {
@@ -294,66 +312,54 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
         val old = prefs.settings.value.skin.customAvatarPath
         LocalAssetStorage.deleteFileIfExists(old)
         prefs.update { it.copy(skin = it.skin.copy(customAvatarPath = "")) }
-        postMessage("已恢复默认 Q 版小汐头像")
+        postMessage("已恢复默认小汐立绘")
     }
 
-    // Voice settings & custom voice packs
-    fun setTtsEnabled(enabled: Boolean) = prefs.update { it.copy(voice = it.voice.copy(ttsEnabled = enabled)) }
-    fun setTtsPitch(pitch: Float) = prefs.update { it.copy(voice = it.voice.copy(ttsPitch = pitch)) }
-    fun setTtsSpeed(speed: Float) = prefs.update { it.copy(voice = it.voice.copy(ttsSpeed = speed)) }
+    // Voice workbench & multi-clip voice packs
+    fun updateVoiceConfig(transform: (VoiceConfig) -> VoiceConfig) {
+        prefs.update { cur -> cur.copy(voice = transform(cur.voice)) }
+    }
 
     fun previewTts() {
         app.voiceManager.previewTts(prefs.settings.value)
     }
 
-    fun importVoicePack(slot: String, uri: Uri) {
+    fun addVoiceAudioClip(slot: String, uri: Uri) {
         viewModelScope.launch(Dispatchers.IO) {
             val fileName = "voice_${slot}_${System.currentTimeMillis()}.audio"
             val saved = LocalAssetStorage.copyUriToPrivateFile(app, uri, fileName)
             if (saved != null) {
-                val curVoice = prefs.settings.value.voice
-                val oldPath = when (slot) {
-                    "expense" -> curVoice.customExpenseAudioPath
-                    "income" -> curVoice.customIncomeAudioPath
-                    else -> curVoice.customBudgetAlertAudioPath
-                }
-                if (oldPath.isNotBlank() && oldPath != saved) LocalAssetStorage.deleteFileIfExists(oldPath)
                 prefs.update { cur ->
                     val nextVoice = when (slot) {
-                        "expense" -> cur.voice.copy(customExpenseAudioPath = saved)
-                        "income" -> cur.voice.copy(customIncomeAudioPath = saved)
-                        else -> cur.voice.copy(customBudgetAlertAudioPath = saved)
+                        "expense" -> cur.voice.copy(expenseAudioPaths = cur.voice.expenseAudioPaths + saved)
+                        "income" -> cur.voice.copy(incomeAudioPaths = cur.voice.incomeAudioPaths + saved)
+                        else -> cur.voice.copy(budgetAlertAudioPaths = cur.voice.budgetAlertAudioPaths + saved)
                     }
                     cur.copy(voice = nextVoice)
                 }
-                postMessage("已导入自定义语音文件")
+                postMessage("已添加角色原声语音")
             } else {
                 postMessage("音频导入失败")
             }
         }
     }
 
-    fun clearVoicePack(slot: String) {
-        val curVoice = prefs.settings.value.voice
-        val oldPath = when (slot) {
-            "expense" -> curVoice.customExpenseAudioPath
-            "income" -> curVoice.customIncomeAudioPath
-            else -> curVoice.customBudgetAlertAudioPath
-        }
-        LocalAssetStorage.deleteFileIfExists(oldPath)
+    fun removeVoiceAudioClip(slot: String, path: String) {
+        LocalAssetStorage.deleteFileIfExists(path)
         prefs.update { cur ->
             val nextVoice = when (slot) {
-                "expense" -> cur.voice.copy(customExpenseAudioPath = "")
-                "income" -> cur.voice.copy(customIncomeAudioPath = "")
-                else -> cur.voice.copy(customBudgetAlertAudioPath = "")
+                "expense" -> cur.voice.copy(expenseAudioPaths = cur.voice.expenseAudioPaths.filterNot { it == path })
+                "income" -> cur.voice.copy(incomeAudioPaths = cur.voice.incomeAudioPaths.filterNot { it == path })
+                else -> cur.voice.copy(budgetAlertAudioPaths = cur.voice.budgetAlertAudioPaths.filterNot { it == path })
             }
             cur.copy(voice = nextVoice)
         }
-        postMessage("已清除该语音包")
+        postMessage("已移除该条语音")
     }
 
     fun previewAudioFile(path: String) {
-        if (!app.voiceManager.playAudioFile(path)) {
+        val vol = prefs.settings.value.voice.volume
+        if (!app.voiceManager.playAudioFile(path, vol)) {
             postMessage("音频文件不可读或已移除")
         }
     }

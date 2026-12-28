@@ -1,6 +1,7 @@
 package com.starxi.meowledger.service
 
 import android.app.Notification
+import android.content.ComponentName
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.starxi.meowledger.MeowLedgerApp
@@ -14,6 +15,13 @@ import kotlinx.coroutines.launch
 class AutoLedgerNotificationListener : NotificationListenerService() {
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    override fun onListenerDisconnected() {
+        super.onListenerDisconnected()
+        runCatching {
+            requestRebind(ComponentName(this, AutoLedgerNotificationListener::class.java))
+        }
+    }
 
     override fun onNotificationPosted(sbn: StatusBarNotification?) {
         val pkg = sbn?.packageName ?: return

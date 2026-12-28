@@ -1,6 +1,7 @@
 package com.starxi.meowledger.ui.theme
 
 import android.graphics.BitmapFactory
+import android.os.Build
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -16,13 +17,20 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.dp
 import com.starxi.meowledger.data.CustomSkinConfig
 import com.starxi.meowledger.data.ThemeMode
+import com.starxi.meowledger.ui.components.FloatingStardustLayer
 import java.io.File
 
 @Immutable
@@ -40,7 +48,8 @@ data class StarXiColors(
     val textPrimary: Color,
     val textSecondary: Color,
     val wechat: Color,
-    val alipay: Color
+    val alipay: Color,
+    val cardRadiusDp: Int
 )
 
 val LocalStarXiColors = staticCompositionLocalOf {
@@ -57,8 +66,9 @@ val LocalStarXiColors = staticCompositionLocalOf {
         cardBorder = Color(0xFFEDE6FF),
         textPrimary = Color(0xFF241E38),
         textSecondary = Color(0xFF766D92),
-        wechat = Color(0xFF2BB673),
-        alipay = Color(0xFF2B8CEE)
+        wechat = Color(0xFF24B26B),
+        alipay = Color(0xFF2686EB),
+        cardRadiusDp = 22
     )
 }
 
@@ -78,6 +88,8 @@ fun StarXiTheme(
     val expense = Color(skin.effectiveExpenseHex)
     val income = Color(skin.effectiveIncomeHex)
     val bg = Color(if (isDark) skin.effectiveDarkBgHex else skin.effectiveLightBgHex)
+    val cardAlpha = skin.cardAlpha.coerceIn(0.45f, 1.0f)
+    val radius = skin.cornerRadiusDp.coerceIn(8, 28)
 
     val xiColors = if (isDark) {
         StarXiColors(
@@ -89,29 +101,31 @@ fun StarXiTheme(
             income = income,
             incomeSoft = income.copy(alpha = 0.20f),
             background = bg,
-            card = Color(0xFF1F1B33).copy(alpha = 0.92f),
+            card = Color(0xFF1F1A36).copy(alpha = cardAlpha),
             cardBorder = primary.copy(alpha = 0.28f),
-            textPrimary = Color(0xFFF4F0FF),
-            textSecondary = Color(0xFFA8A0C4),
-            wechat = Color(0xFF3FD48B),
-            alipay = Color(0xFF59AFFF)
+            textPrimary = Color(0xFFF5F1FF),
+            textSecondary = Color(0xFFA79EC7),
+            wechat = Color(0xFF44D98F),
+            alipay = Color(0xFF5CB0FF),
+            cardRadiusDp = radius
         )
     } else {
         StarXiColors(
             isDark = false,
             primary = primary,
-            primarySoft = primary.copy(alpha = 0.13f),
+            primarySoft = primary.copy(alpha = 0.14f),
             expense = expense,
-            expenseSoft = expense.copy(alpha = 0.12f),
+            expenseSoft = expense.copy(alpha = 0.13f),
             income = income,
-            incomeSoft = income.copy(alpha = 0.14f),
+            incomeSoft = income.copy(alpha = 0.15f),
             background = bg,
-            card = Color(0xFFFFFFFF).copy(alpha = 0.94f),
-            cardBorder = primary.copy(alpha = 0.18f),
+            card = Color(0xFFFFFFFF).copy(alpha = cardAlpha),
+            cardBorder = primary.copy(alpha = 0.22f),
             textPrimary = Color(0xFF241E38),
-            textSecondary = Color(0xFF756C91),
-            wechat = Color(0xFF23A866),
-            alipay = Color(0xFF2284E6)
+            textSecondary = Color(0xFF746A92),
+            wechat = Color(0xFF24B26B),
+            alipay = Color(0xFF2686EB),
+            cardRadiusDp = radius
         )
     }
 
@@ -139,7 +153,18 @@ fun StarXiTheme(
         )
     }
 
-    CompositionLocalProvider(LocalStarXiColors provides xiColors) {
+    val currentDensity = LocalDensity.current
+    val scaledDensity = remember(currentDensity, skin.fontScale) {
+        Density(
+            density = currentDensity.density,
+            fontScale = currentDensity.fontScale * skin.fontScale.coerceIn(0.88f, 1.18f)
+        )
+    }
+
+    CompositionLocalProvider(
+        LocalStarXiColors provides xiColors,
+        LocalDensity provides scaledDensity
+    ) {
         MaterialTheme(
             colorScheme = materialScheme,
             content = content
@@ -158,7 +183,9 @@ fun rememberLocalImageBitmap(path: String): ImageBitmap? {
                 null
             } else {
                 runCatching {
-                    val opts = BitmapFactory.Options().apply { inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888 }
+                    val opts = BitmapFactory.Options().apply {
+                        inPreferredConfig = android.graphics.Bitmap.Config.ARGB_8888
+                    }
                     BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
                 }.getOrNull()
             }
@@ -180,24 +207,64 @@ fun WallpaperBackdrop(
             .fillMaxSize()
             .background(colors.background)
     ) {
+        // Optional user wallpaper with alpha & Android 12+ real Gaussian blur
         if (wallpaperBitmap != null) {
+            val blurDp = skin.wallpaperBlurDp.coerceIn(0f, 18f)
+            val imgMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurDp > 0.5f) {
+                Modifier.fillMaxSize().blur(blurDp.dp)
+            } else {
+                Modifier.fillMaxSize()
+            }
             Image(
                 bitmap = wallpaperBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = skin.wallpaperAlpha.coerceIn(0.05f, 0.65f),
-                modifier = Modifier.fillMaxSize()
+                alpha = skin.wallpaperAlpha.coerceIn(0.06f, 0.65f),
+                modifier = imgMod
             )
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         colors.background.copy(
-                            alpha = (1f - skin.wallpaperAlpha.coerceIn(0.05f, 0.65f)) * 0.45f
+                            alpha = (1f - skin.wallpaperAlpha.coerceIn(0.06f, 0.65f)) * 0.42f
                         )
                     )
             )
         }
+
+        // Anime starlight aurora wash
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.primary.copy(alpha = if (colors.isDark) 0.24f else 0.16f), Color.Transparent),
+                    center = Offset(size.width * 0.88f, size.height * 0.08f),
+                    radius = size.width * 0.65f
+                )
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.expense.copy(alpha = if (colors.isDark) 0.16f else 0.10f), Color.Transparent),
+                    center = Offset(size.width * 0.10f, size.height * 0.24f),
+                    radius = size.width * 0.55f
+                )
+            )
+            drawCircle(
+                brush = Brush.radialGradient(
+                    colors = listOf(colors.income.copy(alpha = if (colors.isDark) 0.14f else 0.09f), Color.Transparent),
+                    center = Offset(size.width * 0.78f, size.height * 0.88f),
+                    radius = size.width * 0.55f
+                )
+            )
+        }
+
+        // Floating four-point stardust particles
+        FloatingStardustLayer(
+            primaryColor = colors.primary,
+            accentColor = colors.income,
+            enabled = skin.stardustEnabled
+        )
+
         content()
     }
 }
@@ -212,7 +279,7 @@ fun FourPointStar(
         val h = size.height
         val cx = w / 2f
         val cy = h / 2f
-        val inner = minOf(w, h) * 0.22f
+        val inner = minOf(w, h) * 0.23f
         val path = Path().apply {
             moveTo(cx, 0f)
             lineTo(cx + inner, cy - inner)

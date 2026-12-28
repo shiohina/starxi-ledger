@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
 
 data class LedgerSettings(
     val autoNotificationEnabled: Boolean = true,
@@ -16,6 +17,7 @@ data class LedgerSettings(
     val ignoreInternalTransfer: Boolean = true,
     val dedupWindowSeconds: Int = 15,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
+    val keepAliveForegroundEnabled: Boolean = false,
     val skin: CustomSkinConfig = CustomSkinConfig(),
     val voice: VoiceConfig = VoiceConfig()
 )
@@ -48,17 +50,52 @@ class UserPreferences(context: Context) {
             wallpaperAlpha = prefs.getFloat(KEY_SKIN_WALLPAPER_ALPHA, 0.22f),
             customAvatarPath = prefs.getString(KEY_SKIN_AVATAR, "") ?: "",
             companionName = prefs.getString(KEY_COMPANION_NAME, "汐") ?: "汐",
-            userTitle = prefs.getString(KEY_USER_TITLE, "主人") ?: "主人"
+            userTitle = prefs.getString(KEY_USER_TITLE, "主人") ?: "主人",
+            cardAlpha = prefs.getFloat(KEY_SKIN_CARD_ALPHA, 0.88f),
+            cornerRadiusDp = prefs.getInt(KEY_SKIN_CORNER_RADIUS, 22),
+            fontScale = prefs.getFloat(KEY_SKIN_FONT_SCALE, 1.0f),
+            stardustEnabled = prefs.getBoolean(KEY_SKIN_STARDUST, true),
+            wallpaperBlurDp = prefs.getFloat(KEY_SKIN_WALLPAPER_BLUR, 4f)
         )
+
+        val legacyExpense = prefs.getString(KEY_VOICE_EXPENSE_AUDIO, null)
+        val legacyIncome = prefs.getString(KEY_VOICE_INCOME_AUDIO, null)
+        val legacyAlert = prefs.getString(KEY_VOICE_ALERT_AUDIO, null)
 
         val voice = VoiceConfig(
             ttsEnabled = prefs.getBoolean(KEY_VOICE_TTS, false),
+            voiceName = prefs.getString(KEY_VOICE_NAME, "") ?: "",
+            volume = prefs.getFloat(KEY_VOICE_VOLUME, 0.85f),
             ttsPitch = prefs.getFloat(KEY_VOICE_PITCH, 1.15f),
             ttsSpeed = prefs.getFloat(KEY_VOICE_SPEED, 1.05f),
-            customExpenseAudioPath = prefs.getString(KEY_VOICE_EXPENSE_AUDIO, "") ?: "",
-            customIncomeAudioPath = prefs.getString(KEY_VOICE_INCOME_AUDIO, "") ?: "",
-            customBudgetAlertAudioPath = prefs.getString(KEY_VOICE_ALERT_AUDIO, "") ?: ""
+            triggerAuto = prefs.getBoolean(KEY_VOICE_TRIGGER_AUTO, true),
+            triggerManual = prefs.getBoolean(KEY_VOICE_TRIGGER_MANUAL, true),
+            onlyExpense = prefs.getBoolean(KEY_VOICE_ONLY_EXPENSE, false),
+            triggerBudgetAlert = prefs.getBoolean(KEY_VOICE_TRIGGER_BUDGET, true),
+            quietHoursEnabled = prefs.getBoolean(KEY_VOICE_QUIET_ENABLED, true),
+            quietStartHour = prefs.getInt(KEY_VOICE_QUIET_START, 23),
+            quietEndHour = prefs.getInt(KEY_VOICE_QUIET_END, 8),
+            templateStyle = prefs.getString(KEY_VOICE_TEMPLATE_STYLE, "catgirl") ?: "catgirl",
+            customTemplate = prefs.getString(
+                KEY_VOICE_CUSTOM_TEMPLATE,
+                "{看板娘}记好啦，{称呼}刚刚{渠道}花了{金额}，分类{分类}喵～"
+            ) ?: "{看板娘}记好啦，{称呼}刚刚{渠道}花了{金额}，分类{分类}喵～",
+            expenseAudioPaths = readAudioList(KEY_VOICE_EXPENSE_AUDIOS, legacyExpense),
+            incomeAudioPaths = readAudioList(KEY_VOICE_INCOME_AUDIOS, legacyIncome),
+            budgetAlertAudioPaths = readAudioList(KEY_VOICE_ALERT_AUDIOS, legacyAlert)
         )
+
+        // 一次性清理旧单条音频 key，避免后续切换/恢复时旧路径回流
+        if (prefs.contains(KEY_VOICE_EXPENSE_AUDIO) ||
+            prefs.contains(KEY_VOICE_INCOME_AUDIO) ||
+            prefs.contains(KEY_VOICE_ALERT_AUDIO)
+        ) {
+            prefs.edit()
+                .remove(KEY_VOICE_EXPENSE_AUDIO)
+                .remove(KEY_VOICE_INCOME_AUDIO)
+                .remove(KEY_VOICE_ALERT_AUDIO)
+                .apply()
+        }
 
         return LedgerSettings(
             autoNotificationEnabled = prefs.getBoolean(KEY_AUTO_NOTIF, true),
@@ -70,9 +107,37 @@ class UserPreferences(context: Context) {
             ignoreInternalTransfer = prefs.getBoolean(KEY_IGNORE_INTERNAL, true),
             dedupWindowSeconds = prefs.getInt(KEY_DEDUP_SEC, 15),
             themeMode = themeMode,
+            keepAliveForegroundEnabled = prefs.getBoolean(KEY_KEEP_ALIVE_FGS, false),
             skin = skin,
             voice = voice
         )
+    }
+
+    private fun readAudioList(key: String, legacySingle: String?): List<String> {
+        val raw = prefs.getString(key, null)
+        if (raw != null) {
+            val parsed = runCatching {
+                val arr = JSONArray(raw)
+                val list = ArrayList<String>(arr.length())
+                for (i in 0 until arr.length()) {
+                    val s = arr.optString(i, "")
+                    if (!s.isNullOrBlank()) list.add(s)
+                }
+                list.toList()
+            }.getOrNull()
+            if (parsed != null) return parsed
+        }
+        return if (!legacySingle.isNullOrBlank()) listOf(legacySingle) else emptyList()
+    }
+
+    private fun writeAudioList(arr: JSONArray): String = arr.toString()
+
+    private fun toJsonArray(list: List<String>): JSONArray {
+        val arr = JSONArray()
+        for (item in list) {
+            if (item.isNotBlank()) arr.put(item)
+        }
+        return arr
     }
 
     fun update(transform: (LedgerSettings) -> LedgerSettings) {
@@ -92,6 +157,7 @@ class UserPreferences(context: Context) {
             .putBoolean(KEY_IGNORE_INTERNAL, s.ignoreInternalTransfer)
             .putInt(KEY_DEDUP_SEC, s.dedupWindowSeconds)
             .putString(KEY_THEME_MODE, s.themeMode.name)
+            .putBoolean(KEY_KEEP_ALIVE_FGS, s.keepAliveForegroundEnabled)
             .putString(KEY_SKIN_PRESET, s.skin.presetId)
             .putBoolean(KEY_SKIN_CUSTOM_COLORS, s.skin.useCustomColors)
             .putLong(KEY_SKIN_PRIMARY, s.skin.customPrimaryHex)
@@ -104,12 +170,31 @@ class UserPreferences(context: Context) {
             .putString(KEY_SKIN_AVATAR, s.skin.customAvatarPath)
             .putString(KEY_COMPANION_NAME, s.skin.companionName)
             .putString(KEY_USER_TITLE, s.skin.userTitle)
+            .putFloat(KEY_SKIN_CARD_ALPHA, s.skin.cardAlpha)
+            .putInt(KEY_SKIN_CORNER_RADIUS, s.skin.cornerRadiusDp)
+            .putFloat(KEY_SKIN_FONT_SCALE, s.skin.fontScale)
+            .putBoolean(KEY_SKIN_STARDUST, s.skin.stardustEnabled)
+            .putFloat(KEY_SKIN_WALLPAPER_BLUR, s.skin.wallpaperBlurDp)
             .putBoolean(KEY_VOICE_TTS, s.voice.ttsEnabled)
+            .putString(KEY_VOICE_NAME, s.voice.voiceName)
+            .putFloat(KEY_VOICE_VOLUME, s.voice.volume)
             .putFloat(KEY_VOICE_PITCH, s.voice.ttsPitch)
             .putFloat(KEY_VOICE_SPEED, s.voice.ttsSpeed)
-            .putString(KEY_VOICE_EXPENSE_AUDIO, s.voice.customExpenseAudioPath)
-            .putString(KEY_VOICE_INCOME_AUDIO, s.voice.customIncomeAudioPath)
-            .putString(KEY_VOICE_ALERT_AUDIO, s.voice.customBudgetAlertAudioPath)
+            .putBoolean(KEY_VOICE_TRIGGER_AUTO, s.voice.triggerAuto)
+            .putBoolean(KEY_VOICE_TRIGGER_MANUAL, s.voice.triggerManual)
+            .putBoolean(KEY_VOICE_ONLY_EXPENSE, s.voice.onlyExpense)
+            .putBoolean(KEY_VOICE_TRIGGER_BUDGET, s.voice.triggerBudgetAlert)
+            .putBoolean(KEY_VOICE_QUIET_ENABLED, s.voice.quietHoursEnabled)
+            .putInt(KEY_VOICE_QUIET_START, s.voice.quietStartHour)
+            .putInt(KEY_VOICE_QUIET_END, s.voice.quietEndHour)
+            .putString(KEY_VOICE_TEMPLATE_STYLE, s.voice.templateStyle)
+            .putString(KEY_VOICE_CUSTOM_TEMPLATE, s.voice.customTemplate)
+            .putString(KEY_VOICE_EXPENSE_AUDIOS, writeAudioList(toJsonArray(s.voice.expenseAudioPaths)))
+            .putString(KEY_VOICE_INCOME_AUDIOS, writeAudioList(toJsonArray(s.voice.incomeAudioPaths)))
+            .putString(KEY_VOICE_ALERT_AUDIOS, writeAudioList(toJsonArray(s.voice.budgetAlertAudioPaths)))
+            .remove(KEY_VOICE_EXPENSE_AUDIO)
+            .remove(KEY_VOICE_INCOME_AUDIO)
+            .remove(KEY_VOICE_ALERT_AUDIO)
             .apply()
     }
 
@@ -123,6 +208,7 @@ class UserPreferences(context: Context) {
         private const val KEY_IGNORE_INTERNAL = "ignore_internal"
         private const val KEY_DEDUP_SEC = "dedup_sec"
         private const val KEY_THEME_MODE = "theme_mode"
+        private const val KEY_KEEP_ALIVE_FGS = "keep_alive_fgs"
 
         private const val KEY_SKIN_PRESET = "skin_preset"
         private const val KEY_SKIN_CUSTOM_COLORS = "skin_custom_colors"
@@ -136,10 +222,31 @@ class UserPreferences(context: Context) {
         private const val KEY_SKIN_AVATAR = "skin_avatar"
         private const val KEY_COMPANION_NAME = "companion_name"
         private const val KEY_USER_TITLE = "user_title"
+        private const val KEY_SKIN_CARD_ALPHA = "skin_card_alpha"
+        private const val KEY_SKIN_CORNER_RADIUS = "skin_corner_radius"
+        private const val KEY_SKIN_FONT_SCALE = "skin_font_scale"
+        private const val KEY_SKIN_STARDUST = "skin_stardust"
+        private const val KEY_SKIN_WALLPAPER_BLUR = "skin_wallpaper_blur"
 
         private const val KEY_VOICE_TTS = "voice_tts"
+        private const val KEY_VOICE_NAME = "voice_name"
+        private const val KEY_VOICE_VOLUME = "voice_volume"
         private const val KEY_VOICE_PITCH = "voice_pitch"
         private const val KEY_VOICE_SPEED = "voice_speed"
+        private const val KEY_VOICE_TRIGGER_AUTO = "voice_trigger_auto"
+        private const val KEY_VOICE_TRIGGER_MANUAL = "voice_trigger_manual"
+        private const val KEY_VOICE_ONLY_EXPENSE = "voice_only_expense"
+        private const val KEY_VOICE_TRIGGER_BUDGET = "voice_trigger_budget"
+        private const val KEY_VOICE_QUIET_ENABLED = "voice_quiet_enabled"
+        private const val KEY_VOICE_QUIET_START = "voice_quiet_start"
+        private const val KEY_VOICE_QUIET_END = "voice_quiet_end"
+        private const val KEY_VOICE_TEMPLATE_STYLE = "voice_template_style"
+        private const val KEY_VOICE_CUSTOM_TEMPLATE = "voice_custom_template"
+        private const val KEY_VOICE_EXPENSE_AUDIOS = "voice_expense_audios"
+        private const val KEY_VOICE_INCOME_AUDIOS = "voice_income_audios"
+        private const val KEY_VOICE_ALERT_AUDIOS = "voice_alert_audios"
+
+        // Legacy v1 single-clip keys（仅用于迁移与清理）
         private const val KEY_VOICE_EXPENSE_AUDIO = "voice_expense_audio"
         private const val KEY_VOICE_INCOME_AUDIO = "voice_income_audio"
         private const val KEY_VOICE_ALERT_AUDIO = "voice_alert_audio"

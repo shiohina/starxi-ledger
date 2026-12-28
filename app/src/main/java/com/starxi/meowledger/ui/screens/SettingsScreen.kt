@@ -22,9 +22,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -56,21 +59,24 @@ import com.starxi.meowledger.data.CustomSkinConfig
 import com.starxi.meowledger.data.LedgerSettings
 import com.starxi.meowledger.data.SkinPreset
 import com.starxi.meowledger.data.ThemeMode
+import com.starxi.meowledger.data.VoiceConfig
 import com.starxi.meowledger.service.PermissionChecker
 import com.starxi.meowledger.service.PermissionHealth
+import com.starxi.meowledger.ui.theme.FourPointStar
 import com.starxi.meowledger.ui.theme.LocalStarXiColors
+import com.starxi.meowledger.voice.VoiceFeedbackManager
+import com.starxi.meowledger.voice.VoiceTemplateEngine
+import java.io.File
 
 private val primarySwatches = listOf(
-    0xFF8B7CFFL, 0xFFE87EA1L, 0xFF4BA6B8L, 0xFF6B8BFFL,
-    0xFF9C6ADEL, 0xFFE68A5CL, 0xFF4CAF82L, 0xFFD96CA8L
+    0xFF8B7CFFL, 0xFFE87EA1L, 0xFF3FA7BAL, 0xFFA58BFFL,
+    0xFFD99142L, 0xFFD8566AL, 0xFF5D8BF4L, 0xFF4CAF82L
 )
-
 private val expenseSwatches = listOf(
-    0xFFF46B96L, 0xFFE05A7AL, 0xFFEF7A62L, 0xFFFF6CA8L, 0xFFE55353L
+    0xFFF46B96L, 0xFFE05478L, 0xFFEF785EL, 0xFFFF66A6L, 0xFFE6685CL, 0xFFC93B52L
 )
-
 private val incomeSwatches = listOf(
-    0xFFE5A429L, 0xFF4CA87BL, 0xFF39A87EL, 0xFF4CE3B5L, 0xFF569EFFL
+    0xFFE5A429L, 0xFF43A878L, 0xFF35A87DL, 0xFF49E2B3L, 0xFF5DA664L, 0xFF569EFFL
 )
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -78,7 +84,9 @@ private val incomeSwatches = listOf(
 fun SettingsScreen(
     settings: LedgerSettings,
     permissionHealth: PermissionHealth,
+    availableVoices: List<VoiceFeedbackManager.VoiceOption>,
     onRequestPostNotification: () -> Unit,
+    onToggleKeepAliveForeground: (Boolean) -> Unit,
     onSelectEntryMode: (AutoEntryMode) -> Unit,
     onToggleAnimeMode: (Boolean) -> Unit,
     onToggleIgnoreTransfer: (Boolean) -> Unit,
@@ -89,12 +97,11 @@ fun SettingsScreen(
     onClearWallpaper: () -> Unit,
     onPickAvatar: () -> Unit,
     onClearAvatar: () -> Unit,
-    onToggleTts: (Boolean) -> Unit,
-    onChangeTtsPitch: (Float) -> Unit,
-    onChangeTtsSpeed: (Float) -> Unit,
+    onUpdateVoiceConfig: ((VoiceConfig) -> VoiceConfig) -> Unit,
+    onRefreshVoices: () -> Unit,
     onPreviewTts: () -> Unit,
-    onPickVoiceAudio: (slot: String) -> Unit,
-    onClearVoiceAudio: (slot: String) -> Unit,
+    onAddVoiceAudio: (slot: String) -> Unit,
+    onRemoveVoiceAudio: (slot: String, path: String) -> Unit,
     onPreviewVoiceAudio: (path: String) -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
@@ -105,86 +112,106 @@ fun SettingsScreen(
 
     var companionNameInput by remember(settings.skin.companionName) { mutableStateOf(settings.skin.companionName) }
     var userTitleInput by remember(settings.skin.userTitle) { mutableStateOf(settings.skin.userTitle) }
+    var hexPrimaryInput by remember(settings.skin.effectivePrimaryHex) {
+        mutableStateOf(colorLongToHex(settings.skin.effectivePrimaryHex))
+    }
+    var hexExpenseInput by remember(settings.skin.effectiveExpenseHex) {
+        mutableStateOf(colorLongToHex(settings.skin.effectiveExpenseHex))
+    }
+    var hexIncomeInput by remember(settings.skin.effectiveIncomeHex) {
+        mutableStateOf(colorLongToHex(settings.skin.effectiveIncomeHex))
+    }
+    var templateInput by remember(settings.voice.customTemplate) { mutableStateOf(settings.voice.customTemplate) }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 104.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 12.dp, bottom = 114.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // 1. Permission & Keep-Alive Health Check
-        item(key = "permissions") {
-            SectionCard(title = "权限与国产机保活体检") {
+        item(key = "header") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            ) {
+                FourPointStar(color = colors.primary, modifier = Modifier.size(14.dp))
+                Text("皮肤、语音与保活", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+            }
+        }
+
+        // 1. Clean Background Keep-Alive & Permissions (No lecturing copy)
+        item(key = "keep_alive") {
+            SectionCard(title = "后台保活与权限") {
                 PermissionRow(
-                    title = "通知使用权（核心必开）",
-                    desc = "读取微信/支付宝收付款通知实现静默自动记账",
+                    title = "通知栏读取权限",
+                    desc = "自动识别微信与支付宝收付款通知",
                     granted = permissionHealth.notificationListenerGranted,
                     onClick = { PermissionChecker.openNotificationListenerSettings(context) }
                 )
                 PermissionRow(
-                    title = "电池优化白名单（强烈建议）",
-                    desc = "防止华为/小米/OPPO/vivo 后台杀掉自动监听服务",
+                    title = "电池优化白名单",
+                    desc = "减少系统休眠导致的后台监听中断",
                     granted = permissionHealth.batteryOptimizationIgnored,
                     onClick = { PermissionChecker.openBatteryOptimizationSettings(context) }
                 )
+                SettingSwitchRow(
+                    title = "常驻轻保活守护（前台服务）",
+                    desc = "保留一条静默状态栏，配合断连自动重连稳住后台",
+                    checked = settings.keepAliveForegroundEnabled,
+                    onCheckedChange = onToggleKeepAliveForeground
+                )
                 PermissionRow(
-                    title = "通知展示权限（方案 B 轻提醒）",
-                    desc = "入账后弹出带【撤销】【改分类】按钮的轻通知",
+                    title = "通知展示权限",
+                    desc = "方案 B 静默入账后弹出带撤销/改分类按钮的轻提醒",
                     granted = permissionHealth.postNotificationGranted,
                     onClick = onRequestPostNotification
                 )
                 PermissionRow(
-                    title = "无障碍服务（可选兜底）",
-                    desc = "仅监听微信/支付宝支付成功页，弥补不推通知场景",
+                    title = "支付页无障碍兜底",
+                    desc = "可选：仅在微信/支付宝支付完成页补充识别",
                     granted = permissionHealth.accessibilityGranted,
                     onClick = { PermissionChecker.openAccessibilitySettings(context) }
                 )
-                PermissionRow(
-                    title = "悬浮窗权限（仅方案 A 需要）",
-                    desc = "切换为 5 秒浮窗确认模式时启用",
-                    granted = permissionHealth.overlayGranted,
-                    onClick = { PermissionChecker.openOverlaySettings(context) }
-                )
-                Text(
-                    text = "保活小贴士：在系统多任务界面下拉/长按「星汐账本」加一把小锁，并在应用详情开启「允许后台高耗电 / 自启动」后最稳。",
-                    fontSize = 11.sp,
-                    color = colors.textSecondary,
-                    lineHeight = 16.sp
-                )
+                if (settings.autoEntryMode == AutoEntryMode.FLOATING_CONFIRM) {
+                    PermissionRow(
+                        title = "悬浮窗权限",
+                        desc = "方案 A 弹出 5 秒确认浮窗时使用",
+                        granted = permissionHealth.overlayGranted,
+                        onClick = { PermissionChecker.openOverlaySettings(context) }
+                    )
+                }
             }
         }
 
-        // 2. Auto-Entry & General Behavior
+        // 2. Auto-Entry & General Preferences
         item(key = "behavior") {
-            SectionCard(title = "自动记账与互动偏好") {
-                Text("默认入账方式", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            SectionCard(title = "记账方式与基础偏好") {
+                Text("默认入账方式", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(
                         selected = settings.autoEntryMode == AutoEntryMode.SILENT_NOTIFY,
                         onClick = { onSelectEntryMode(AutoEntryMode.SILENT_NOTIFY) },
-                        label = { Text("方案 B：静默入账+轻通知") }
+                        label = { Text("方案 B：静默入账+轻通知", fontSize = 11.sp) }
                     )
                     FilterChip(
                         selected = settings.autoEntryMode == AutoEntryMode.FLOATING_CONFIRM,
                         onClick = { onSelectEntryMode(AutoEntryMode.FLOATING_CONFIRM) },
-                        label = { Text("方案 A：5秒浮窗") }
+                        label = { Text("方案 A：5秒浮窗", fontSize = 11.sp) }
                     )
                 }
-
                 SettingSwitchRow(
                     title = "二次元陪伴模式",
-                    desc = "开启看板娘情绪气泡与暖心通知文案，关闭即切极简风",
+                    desc = "展示星汐立绘舞台、漫画气泡与暖心通知文案",
                     checked = settings.animeCompanionMode,
                     onCheckedChange = onToggleAnimeMode
                 )
-
                 SettingSwitchRow(
                     title = "过滤内部资金划转",
-                    desc = "自动忽略余额宝/零钱通互转、零钱提现和充值",
+                    desc = "自动忽略余额宝/零钱通互转、零钱提现与充值",
                     checked = settings.ignoreInternalTransfer,
                     onCheckedChange = onToggleIgnoreTransfer
                 )
-
-                Text("深浅色模式", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                Text("深浅色模式", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf(
                         ThemeMode.SYSTEM to "跟随系统",
@@ -194,18 +221,21 @@ fun SettingsScreen(
                         FilterChip(
                             selected = settings.themeMode == mode,
                             onClick = { onSelectThemeMode(mode) },
-                            label = { Text(label) }
+                            label = { Text(label, fontSize = 12.sp) }
                         )
                     }
                 }
             }
         }
 
-        // 3. Custom Skin Studio
+        // 3. Rich Custom Skin Studio (6 presets + HEX + Glass + Corner + Font + Stardust + Blurred Wallpaper + Avatar; NO skin export/import)
         item(key = "skin_studio") {
-            SectionCard(title = "自定义皮肤工作室") {
-                Text("二次元精选预设皮肤", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            SectionCard(title = "二次元自定义皮肤工作室") {
+                Text("精选二次元主题（6 套）", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     SkinPreset.entries.forEach { preset ->
                         val selected = !settings.skin.useCustomColors && settings.skin.presetId == preset.id
                         Surface(
@@ -222,51 +252,119 @@ fun SettingsScreen(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(6.dp)
                             ) {
-                                Box(
-                                    modifier = Modifier
-                                        .size(14.dp)
-                                        .clip(CircleShape)
-                                        .background(Color(preset.primaryHex))
-                                )
-                                Text(
-                                    text = preset.displayName,
-                                    fontSize = 12.sp,
-                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                    color = colors.textPrimary
-                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(3.dp)) {
+                                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(preset.primaryHex)))
+                                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(preset.expenseHex)))
+                                    Box(Modifier.size(9.dp).clip(CircleShape).background(Color(preset.incomeHex)))
+                                }
+                                Column {
+                                    Text(
+                                        text = preset.displayName,
+                                        fontSize = 12.sp,
+                                        fontWeight = if (selected) FontWeight.ExtraBold else FontWeight.SemiBold,
+                                        color = colors.textPrimary
+                                    )
+                                    Text(preset.tagline, fontSize = 9.sp, color = colors.textSecondary)
+                                }
                             }
                         }
                     }
                 }
 
-                // Custom color swatches
-                ColorSwatchPicker(
-                    label = "主色调（点选自动启用自定义配色）",
+                // Custom color swatches + HEX inputs
+                ColorSwatchWithHex(
+                    label = "主色调",
                     swatches = primarySwatches,
                     selectedHex = settings.skin.effectivePrimaryHex,
-                    onPick = { hex ->
-                        onUpdateCustomSkin { it.copy(useCustomColors = true, customPrimaryHex = hex) }
+                    hexText = hexPrimaryInput,
+                    onHexChange = { raw ->
+                        hexPrimaryInput = raw
+                        parseHexColor(raw)?.let { c ->
+                            onUpdateCustomSkin { it.copy(useCustomColors = true, customPrimaryHex = c) }
+                        }
+                    },
+                    onPickSwatch = { c ->
+                        hexPrimaryInput = colorLongToHex(c)
+                        onUpdateCustomSkin { it.copy(useCustomColors = true, customPrimaryHex = c) }
                     }
                 )
-                ColorSwatchPicker(
+                ColorSwatchWithHex(
                     label = "支出强调色",
                     swatches = expenseSwatches,
                     selectedHex = settings.skin.effectiveExpenseHex,
-                    onPick = { hex ->
-                        onUpdateCustomSkin { it.copy(useCustomColors = true, customExpenseHex = hex) }
+                    hexText = hexExpenseInput,
+                    onHexChange = { raw ->
+                        hexExpenseInput = raw
+                        parseHexColor(raw)?.let { c ->
+                            onUpdateCustomSkin { it.copy(useCustomColors = true, customExpenseHex = c) }
+                        }
+                    },
+                    onPickSwatch = { c ->
+                        hexExpenseInput = colorLongToHex(c)
+                        onUpdateCustomSkin { it.copy(useCustomColors = true, customExpenseHex = c) }
                     }
                 )
-                ColorSwatchPicker(
+                ColorSwatchWithHex(
                     label = "收入强调色",
                     swatches = incomeSwatches,
                     selectedHex = settings.skin.effectiveIncomeHex,
-                    onPick = { hex ->
-                        onUpdateCustomSkin { it.copy(useCustomColors = true, customIncomeHex = hex) }
+                    hexText = hexIncomeInput,
+                    onHexChange = { raw ->
+                        hexIncomeInput = raw
+                        parseHexColor(raw)?.let { c ->
+                            onUpdateCustomSkin { it.copy(useCustomColors = true, customIncomeHex = c) }
+                        }
+                    },
+                    onPickSwatch = { c ->
+                        hexIncomeInput = colorLongToHex(c)
+                        onUpdateCustomSkin { it.copy(useCustomColors = true, customIncomeHex = c) }
                     }
                 )
 
-                // Custom Wallpaper
-                Text("背景壁纸与透明度", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                // Glass card opacity
+                SliderRow(
+                    label = "卡片毛玻璃不透明度",
+                    valueText = "${(settings.skin.cardAlpha * 100).toInt()}%",
+                    value = settings.skin.cardAlpha,
+                    range = 0.45f..1.0f,
+                    onValueChange = { v -> onUpdateCustomSkin { it.copy(cardAlpha = v) } }
+                )
+
+                // Corner radius styles
+                Text("卡片圆角风格", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    listOf(
+                        24 to "软萌大圆角",
+                        16 to "轻手账微圆",
+                        8 to "锐利终端风"
+                    ).forEach { (rad, label) ->
+                        FilterChip(
+                            selected = settings.skin.cornerRadiusDp == rad,
+                            onClick = { onUpdateCustomSkin { it.copy(cornerRadiusDp = rad) } },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+
+                // Font scale
+                SliderRow(
+                    label = "字号缩放",
+                    valueText = "${(settings.skin.fontScale * 100).toInt()}%",
+                    value = settings.skin.fontScale,
+                    range = 0.90f..1.15f,
+                    onValueChange = { v -> onUpdateCustomSkin { it.copy(fontScale = v) } }
+                )
+
+                // Stardust particles toggle
+                SettingSwitchRow(
+                    title = "飘浮四芒星尘背景",
+                    desc = "背景缓慢飘浮闪烁星尘粒子",
+                    checked = settings.skin.stardustEnabled,
+                    onCheckedChange = { on -> onUpdateCustomSkin { it.copy(stardustEnabled = on) } }
+                )
+
+                // Wallpaper + opacity + Gaussian blur
+                Text("背景壁纸、透明度与高斯模糊", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPickWallpaper, modifier = Modifier.weight(1f)) {
                         Text(if (settings.skin.wallpaperPath.isBlank()) "从相册选壁纸" else "更换壁纸", fontSize = 12.sp)
@@ -278,25 +376,27 @@ fun SettingsScreen(
                     }
                 }
                 if (settings.skin.wallpaperPath.isNotBlank()) {
-                    Text(
-                        text = "壁纸不透明度：${(settings.skin.wallpaperAlpha * 100).toInt()}%",
-                        fontSize = 11.sp,
-                        color = colors.textSecondary
-                    )
-                    Slider(
+                    SliderRow(
+                        label = "壁纸透明度",
+                        valueText = "${(settings.skin.wallpaperAlpha * 100).toInt()}%",
                         value = settings.skin.wallpaperAlpha,
-                        onValueChange = { alpha ->
-                            onUpdateCustomSkin { it.copy(wallpaperAlpha = alpha) }
-                        },
-                        valueRange = 0.08f..0.60f
+                        range = 0.08f..0.65f,
+                        onValueChange = { v -> onUpdateCustomSkin { it.copy(wallpaperAlpha = v) } }
+                    )
+                    SliderRow(
+                        label = "壁纸高斯模糊（Android 12+）",
+                        valueText = "${settings.skin.wallpaperBlurDp.toInt()}dp",
+                        value = settings.skin.wallpaperBlurDp,
+                        range = 0f..18f,
+                        onValueChange = { v -> onUpdateCustomSkin { it.copy(wallpaperBlurDp = v) } }
                     )
                 }
 
-                // Custom Avatar & Companion Persona Naming
-                Text("看板娘头像与称呼", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+                // Avatar & companion naming
+                Text("看板娘立绘与称呼", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onPickAvatar, modifier = Modifier.weight(1f)) {
-                        Text(if (settings.skin.customAvatarPath.isBlank()) "导入自定义头像" else "更换自定义头像", fontSize = 12.sp)
+                        Text(if (settings.skin.customAvatarPath.isBlank()) "换自定义立绘/头像" else "更换头像", fontSize = 12.sp)
                     }
                     if (settings.skin.customAvatarPath.isNotBlank()) {
                         TextButton(onClick = onClearAvatar) {
@@ -304,7 +404,6 @@ fun SettingsScreen(
                         }
                     }
                 }
-
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedTextField(
                         value = companionNameInput,
@@ -332,83 +431,202 @@ fun SettingsScreen(
             }
         }
 
-        // 4. Voice Center (Offline TTS + Custom Voice Packs)
-        item(key = "voice_center") {
-            SectionCard(title = "语音播报与自定义语音包") {
+        // 4. Enhanced Voice Workbench
+        item(key = "voice_workbench") {
+            SectionCard(title = "语音播报工作台") {
                 SettingSwitchRow(
-                    title = "本地离线 TTS 记账播报",
-                    desc = "自动或手动记账后，用手机离线语音播报金额和分类",
+                    title = "开启离线语音播报",
+                    desc = "使用本机离线 TTS 引擎播报，不联网、不上传语音",
                     checked = settings.voice.ttsEnabled,
-                    onCheckedChange = onToggleTts
+                    onCheckedChange = { on -> onUpdateVoiceConfig { it.copy(ttsEnabled = on) } }
                 )
-                Text(
-                    text = "音调（越靠右越偏清脆二次元声线）：${String.format("%.2f", settings.voice.ttsPitch)}",
-                    fontSize = 11.sp,
-                    color = colors.textSecondary
-                )
-                Slider(
-                    value = settings.voice.ttsPitch,
-                    onValueChange = onChangeTtsPitch,
-                    valueRange = 0.75f..1.60f
-                )
-                Text(
-                    text = "语速：${String.format("%.2f", settings.voice.ttsSpeed)}",
-                    fontSize = 11.sp,
-                    color = colors.textSecondary
-                )
-                Slider(
-                    value = settings.voice.ttsSpeed,
-                    onValueChange = onChangeTtsSpeed,
-                    valueRange = 0.75f..1.50f
-                )
-                OutlinedButton(onClick = onPreviewTts, modifier = Modifier.fillMaxWidth()) {
-                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("试听当前 TTS 播报效果")
+
+                // System installed Chinese voices selector
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = "本机中文离线音色（${availableVoices.size} 个可用）",
+                        fontSize = 12.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.textPrimary,
+                        modifier = Modifier.weight(1f)
+                    )
+                    IconButton(onClick = onRefreshVoices, modifier = Modifier.size(28.dp)) {
+                        Icon(Icons.Rounded.Refresh, contentDescription = "刷新音色", tint = colors.primary, modifier = Modifier.size(16.dp))
+                    }
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = settings.voice.voiceName.isBlank(),
+                        onClick = { onUpdateVoiceConfig { it.copy(voiceName = "") } },
+                        label = { Text("系统默认中文音色", fontSize = 11.sp) }
+                    )
+                    availableVoices.take(8).forEach { opt ->
+                        FilterChip(
+                            selected = settings.voice.voiceName == opt.name,
+                            onClick = { onUpdateVoiceConfig { it.copy(voiceName = opt.name) } },
+                            label = { Text(opt.label, fontSize = 11.sp) }
+                        )
+                    }
                 }
 
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "专属角色语音包（导入本地 mp3/wav/ogg，触发时优先于 TTS 播放）",
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.textPrimary
+                SliderRow(
+                    label = "独立播报音量",
+                    valueText = "${(settings.voice.volume * 100).toInt()}%",
+                    value = settings.voice.volume,
+                    range = 0.1f..1.0f,
+                    onValueChange = { v -> onUpdateVoiceConfig { it.copy(volume = v) } }
+                )
+                SliderRow(
+                    label = "声线音调（越靠右越清脆二次元）",
+                    valueText = String.format("%.2f", settings.voice.ttsPitch),
+                    value = settings.voice.ttsPitch,
+                    range = 0.75f..1.60f,
+                    onValueChange = { v -> onUpdateVoiceConfig { it.copy(ttsPitch = v) } }
+                )
+                SliderRow(
+                    label = "播报语速",
+                    valueText = String.format("%.2f", settings.voice.ttsSpeed),
+                    value = settings.voice.ttsSpeed,
+                    range = 0.75f..1.50f,
+                    onValueChange = { v -> onUpdateVoiceConfig { it.copy(ttsSpeed = v) } }
                 )
 
-                VoiceSlotRow(
-                    label = "支出记账语音",
-                    path = settings.voice.customExpenseAudioPath,
-                    onImport = { onPickVoiceAudio("expense") },
-                    onPreview = { onPreviewVoiceAudio(settings.voice.customExpenseAudioPath) },
-                    onClear = { onClearVoiceAudio("expense") }
+                Text("触发播报场景", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    FilterChip(
+                        selected = settings.voice.triggerAuto,
+                        onClick = { onUpdateVoiceConfig { it.copy(triggerAuto = !it.triggerAuto) } },
+                        label = { Text("自动记账", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = settings.voice.triggerManual,
+                        onClick = { onUpdateVoiceConfig { it.copy(triggerManual = !it.triggerManual) } },
+                        label = { Text("手动记账", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = settings.voice.onlyExpense,
+                        onClick = { onUpdateVoiceConfig { it.copy(onlyExpense = !it.onlyExpense) } },
+                        label = { Text("仅支出播报", fontSize = 11.sp) }
+                    )
+                    FilterChip(
+                        selected = settings.voice.triggerBudgetAlert,
+                        onClick = { onUpdateVoiceConfig { it.copy(triggerBudgetAlert = !it.triggerBudgetAlert) } },
+                        label = { Text("预算≥85%预警", fontSize = 11.sp) }
+                    )
+                }
+
+                SettingSwitchRow(
+                    title = "夜间免打扰静音时段",
+                    desc = "${settings.voice.quietStartHour}:00 – 0${settings.voice.quietEndHour}:00 自动静音，半夜扣费不吓人",
+                    checked = settings.voice.quietHoursEnabled,
+                    onCheckedChange = { on -> onUpdateVoiceConfig { it.copy(quietHoursEnabled = on) } }
                 )
-                VoiceSlotRow(
-                    label = "收入回血语音",
-                    path = settings.voice.customIncomeAudioPath,
-                    onImport = { onPickVoiceAudio("income") },
-                    onPreview = { onPreviewVoiceAudio(settings.voice.customIncomeAudioPath) },
-                    onClear = { onClearVoiceAudio("income") }
+
+                Text("二次元播报台词风格 & 自定义模板", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf(
+                        "catgirl" to "元气猫娘",
+                        "tsundere" to "傲娇管家",
+                        "minimal" to "极简播报"
+                    ).forEach { (styleKey, label) ->
+                        FilterChip(
+                            selected = settings.voice.templateStyle == styleKey,
+                            onClick = {
+                                val preset = VoiceTemplateEngine.presetTemplate(styleKey)
+                                templateInput = preset
+                                onUpdateVoiceConfig { it.copy(templateStyle = styleKey, customTemplate = preset) }
+                            },
+                            label = { Text(label, fontSize = 11.sp) }
+                        )
+                    }
+                }
+                OutlinedTextField(
+                    value = templateInput,
+                    onValueChange = { raw ->
+                        templateInput = raw
+                        onUpdateVoiceConfig { it.copy(templateStyle = "custom", customTemplate = raw) }
+                    },
+                    label = { Text("播报模板（支持 {看板娘}{称呼}{渠道}{金额}{分类}{商户}）") },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp)
                 )
-                VoiceSlotRow(
-                    label = "预算预警语音（≥85%）",
-                    path = settings.voice.customBudgetAlertAudioPath,
-                    onImport = { onPickVoiceAudio("alert") },
-                    onPreview = { onPreviewVoiceAudio(settings.voice.customBudgetAlertAudioPath) },
-                    onClear = { onClearVoiceAudio("alert") }
-                )
+                Button(
+                    onClick = onPreviewTts,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                ) {
+                    Icon(Icons.Rounded.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("立即试听当前播报效果", fontWeight = FontWeight.Bold)
+                }
+
+                // Multi-clip Role Voice Pack (clearly explained!)
+                Surface(
+                    shape = RoundedCornerShape(14.dp),
+                    color = colors.primarySoft.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.25f))
+                ) {
+                    Column(
+                        modifier = Modifier.fillMaxWidth().padding(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text("🎧 角色原声语音包（替代机械 TTS）", fontSize = 13.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                        Text(
+                            text = "导入手机本地 .mp3 / .wav 角色音频（如动漫游戏原声或 AI 汐语音），触发记账时直接播放原声；每个场景支持导入多条并随机轮播。",
+                            fontSize = 11.sp,
+                            color = colors.textSecondary,
+                            lineHeight = 16.sp
+                        )
+
+                        MultiAudioSlot(
+                            title = "支出记账语音",
+                            tint = colors.primary,
+                            paths = settings.voice.expenseAudioPaths,
+                            onAdd = { onAddVoiceAudio("expense") },
+                            onPreview = onPreviewVoiceAudio,
+                            onRemove = { p -> onRemoveVoiceAudio("expense", p) }
+                        )
+                        MultiAudioSlot(
+                            title = "收入回血语音",
+                            tint = colors.income,
+                            paths = settings.voice.incomeAudioPaths,
+                            onAdd = { onAddVoiceAudio("income") },
+                            onPreview = onPreviewVoiceAudio,
+                            onRemove = { p -> onRemoveVoiceAudio("income", p) }
+                        )
+                        MultiAudioSlot(
+                            title = "预算预警语音（≥85%）",
+                            tint = colors.expense,
+                            paths = settings.voice.budgetAlertAudioPaths,
+                            onAdd = { onAddVoiceAudio("alert") },
+                            onPreview = onPreviewVoiceAudio,
+                            onRemove = { p -> onRemoveVoiceAudio("alert", p) }
+                        )
+                    }
+                }
             }
         }
 
         // 5. Offline Backup & Privacy
         item(key = "backup") {
-            SectionCard(title = "本地离线备份与导出") {
+            SectionCard(title = "本地离线备份与零联网声明") {
                 Button(
                     onClick = onExportCsv,
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                 ) {
-                    Text("导出 CSV 表格（Excel 直接打开）")
+                    Text("导出 CSV 表格（Excel 直接打开）", fontWeight = FontWeight.Bold)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     OutlinedButton(onClick = onExportJson, modifier = Modifier.weight(1f)) {
@@ -427,14 +645,9 @@ fun SettingsScreen(
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        Icon(
-                            imageVector = Icons.Rounded.Shield,
-                            contentDescription = null,
-                            tint = colors.primary,
-                            modifier = Modifier.size(20.dp)
-                        )
+                        Icon(Icons.Rounded.Shield, contentDescription = null, tint = colors.primary, modifier = Modifier.size(20.dp))
                         Text(
-                            text = "隐私铁律：星汐账本在 Android 清单中彻底移除了 INTERNET 网络权限，所有账单、皮肤图片与语音文件 100% 留存在本机，绝不上传。",
+                            text = "隐私保证：APK 已彻底移除 INTERNET 网络权限，所有账单、壁纸与角色语音包 100% 留存本机。",
                             fontSize = 11.sp,
                             color = colors.textPrimary,
                             lineHeight = 16.sp
@@ -453,15 +666,18 @@ private fun SectionCard(
 ) {
     val colors = LocalStarXiColors.current
     Surface(
-        shape = RoundedCornerShape(20.dp),
+        shape = RoundedCornerShape(colors.cardRadiusDp.dp),
         color = colors.card,
-        border = BorderStroke(1.dp, colors.cardBorder)
+        border = BorderStroke(1.2.dp, colors.cardBorder)
     ) {
         Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            modifier = Modifier.fillMaxWidth().padding(15.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(title, fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                FourPointStar(color = colors.primary, modifier = Modifier.size(11.dp))
+                Text(title, fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+            }
             content()
         }
     }
@@ -491,15 +707,22 @@ private fun PermissionRow(
         )
         Spacer(modifier = Modifier.width(10.dp))
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
             Text(desc, fontSize = 11.sp, color = colors.textSecondary)
         }
-        Text(
-            text = if (granted) "已开启" else "去授权",
-            fontSize = 12.sp,
-            fontWeight = FontWeight.Bold,
-            color = if (granted) colors.wechat else colors.primary
-        )
+        Box(
+            modifier = Modifier
+                .clip(RoundedCornerShape(99.dp))
+                .background((if (granted) colors.wechat else colors.primary).copy(alpha = 0.15f))
+                .padding(horizontal = 10.dp, vertical = 4.dp)
+        ) {
+            Text(
+                text = if (granted) "已开启" else "去开启",
+                fontSize = 11.sp,
+                fontWeight = FontWeight.ExtraBold,
+                color = if (granted) colors.wechat else colors.primary
+            )
+        }
     }
 }
 
@@ -516,7 +739,7 @@ private fun SettingSwitchRow(
         verticalAlignment = Alignment.CenterVertically
     ) {
         Column(modifier = Modifier.weight(1f)) {
-            Text(title, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textPrimary)
+            Text(title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
             Text(desc, fontSize = 11.sp, color = colors.textSecondary)
         }
         Switch(checked = checked, onCheckedChange = onCheckedChange)
@@ -524,71 +747,150 @@ private fun SettingSwitchRow(
 }
 
 @Composable
-private fun ColorSwatchPicker(
+private fun SliderRow(
+    label: String,
+    valueText: String,
+    value: Float,
+    range: ClosedFloatingPointRange<Float>,
+    onValueChange: (Float) -> Unit
+) {
+    val colors = LocalStarXiColors.current
+    Column {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            Text(label, fontSize = 12.sp, color = colors.textSecondary)
+            Spacer(modifier = Modifier.weight(1f))
+            Text(valueText, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.primary)
+        }
+        Slider(
+            value = value.coerceIn(range.start, range.endInclusive),
+            onValueChange = onValueChange,
+            valueRange = range
+        )
+    }
+}
+
+@Composable
+private fun ColorSwatchWithHex(
     label: String,
     swatches: List<Long>,
     selectedHex: Long,
-    onPick: (Long) -> Unit
+    hexText: String,
+    onHexChange: (String) -> Unit,
+    onPickSwatch: (Long) -> Unit
 ) {
     val colors = LocalStarXiColors.current
     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-        Text(label, fontSize = 12.sp, color = colors.textSecondary)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(label, fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary, modifier = Modifier.weight(1f))
+            OutlinedTextField(
+                value = hexText,
+                onValueChange = { onHexChange(it.take(7)) },
+                singleLine = true,
+                placeholder = { Text("#8B7CFF", fontSize = 11.sp) },
+                modifier = Modifier.width(106.dp),
+                shape = RoundedCornerShape(10.dp)
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             swatches.forEach { hex ->
                 val active = hex == selectedHex
                 Box(
                     modifier = Modifier
-                        .size(28.dp)
+                        .size(26.dp)
                         .clip(CircleShape)
                         .background(Color(hex))
                         .border(
-                            width = if (active) 3.dp else 1.dp,
+                            width = if (active) 2.5.dp else 1.dp,
                             color = if (active) colors.textPrimary else Color.White.copy(alpha = 0.6f),
                             shape = CircleShape
                         )
-                        .clickable { onPick(hex) }
+                        .clickable { onPickSwatch(hex) }
                 )
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun VoiceSlotRow(
-    label: String,
-    path: String,
-    onImport: () -> Unit,
-    onPreview: () -> Unit,
-    onClear: () -> Unit
+private fun MultiAudioSlot(
+    title: String,
+    tint: Color,
+    paths: List<String>,
+    onAdd: () -> Unit,
+    onPreview: (String) -> Unit,
+    onRemove: (String) -> Unit
 ) {
     val colors = LocalStarXiColors.current
-    val configured = path.isNotBlank()
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(colors.primarySoft.copy(alpha = 0.55f))
-            .padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
-            Text(
-                text = if (configured) "已导入自定义音频" else "未导入（使用默认 TTS）",
-                fontSize = 11.sp,
-                color = if (configured) colors.primary else colors.textSecondary
-            )
-        }
-        if (configured) {
-            IconButton(onClick = onPreview, modifier = Modifier.size(32.dp)) {
-                Icon(Icons.Rounded.PlayArrow, contentDescription = "试听", tint = colors.primary)
+    Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+        Text(
+            text = "$title（${if (paths.isEmpty()) "未导入，自动回退 TTS" else "${paths.size} 条随机轮播"}）",
+            fontSize = 11.sp,
+            fontWeight = FontWeight.Bold,
+            color = tint
+        )
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            paths.forEachIndexed { idx, path ->
+                val displayName = File(path).name.take(18).ifBlank { "音频${idx + 1}" }
+                Surface(
+                    shape = RoundedCornerShape(99.dp),
+                    color = colors.card,
+                    border = BorderStroke(1.dp, colors.cardBorder)
+                ) {
+                    Row(
+                        modifier = Modifier.padding(start = 8.dp, end = 4.dp, top = 4.dp, bottom = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.PlayArrow,
+                            contentDescription = "试听",
+                            tint = tint,
+                            modifier = Modifier.size(16.dp).clickable { onPreview(path) }
+                        )
+                        Text(displayName, fontSize = 11.sp, color = colors.textPrimary)
+                        Icon(
+                            imageVector = Icons.Rounded.Close,
+                            contentDescription = "删除",
+                            tint = colors.textSecondary,
+                            modifier = Modifier.size(14.dp).clickable { onRemove(path) }
+                        )
+                    }
+                }
             }
-            TextButton(onClick = onClear) {
-                Text("清除", fontSize = 11.sp, color = colors.expense)
+            Surface(
+                modifier = Modifier.clickable { onAdd() },
+                shape = RoundedCornerShape(99.dp),
+                color = colors.card,
+                border = BorderStroke(1.dp, tint.copy(alpha = 0.5f))
+            ) {
+                Row(
+                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    Icon(Icons.Rounded.Add, contentDescription = null, tint = tint, modifier = Modifier.size(14.dp))
+                    Text("导入音频", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = tint)
+                }
             }
-        }
-        TextButton(onClick = onImport) {
-            Text(if (configured) "更换" else "导入", fontSize = 12.sp)
         }
     }
+}
+
+private fun colorLongToHex(colorLong: Long): String {
+    val rgb = (colorLong and 0x00FFFFFFL)
+    return String.format("#%06X", rgb)
+}
+
+private fun parseHexColor(raw: String): Long? {
+    val cleaned = raw.trim().removePrefix("#")
+    if (cleaned.length != 6) return null
+    val rgb = cleaned.toLongOrNull(16) ?: return null
+    return 0xFF000000L or rgb
 }

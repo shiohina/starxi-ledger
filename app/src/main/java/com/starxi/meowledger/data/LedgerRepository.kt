@@ -49,7 +49,7 @@ class LedgerRepository(
         if (announceVoice) {
             val settings = preferences.settings.value
             val budgetWarn = checkBudgetWarning(saved, settings)
-            voiceManager.announceTransaction(saved, settings, budgetWarn)
+            voiceManager.announceTransaction(saved, settings, budgetWarn, isAuto = false)
         }
         return insertedId
     }

@@ -17,7 +17,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.ChevronLeft
@@ -49,6 +48,8 @@ import com.starxi.meowledger.data.MoneyFormat
 import com.starxi.meowledger.data.PaymentChannel
 import com.starxi.meowledger.data.TransactionEntity
 import com.starxi.meowledger.data.TransactionType
+import com.starxi.meowledger.ui.components.CategoryVisuals
+import com.starxi.meowledger.ui.theme.FourPointStar
 import com.starxi.meowledger.ui.theme.LocalStarXiColors
 import java.util.Calendar
 
@@ -89,10 +90,10 @@ fun StatsScreen(
             colors.primary,
             colors.expense,
             colors.income,
-            Color(0xFF56C2C9),
+            Color(0xFF4EC5CB),
             Color(0xFFB388FF),
-            Color(0xFFFFA07A),
-            Color(0xFF69C789),
+            Color(0xFFFF9F7A),
+            Color(0xFF64C98A),
             Color(0xFF7CA7FF)
         )
     }
@@ -121,7 +122,7 @@ fun StatsScreen(
         listOf(
             Triple("微信支付", periodTxs.filter { it.channel == PaymentChannel.WECHAT }.sumOf { it.amountCents }, colors.wechat),
             Triple("支付宝", periodTxs.filter { it.channel == PaymentChannel.ALIPAY }.sumOf { it.amountCents }, colors.alipay),
-            Triple("手动/语音", periodTxs.filter { it.channel == PaymentChannel.MANUAL }.sumOf { it.amountCents }, colors.primary)
+            Triple("手动记账", periodTxs.filter { it.channel == PaymentChannel.MANUAL }.sumOf { it.amountCents }, colors.primary)
         )
     }
 
@@ -148,35 +149,37 @@ fun StatsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 12.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
         item(key = "controls") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder)
+                border = BorderStroke(1.2.dp, colors.cardBorder)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(14.dp),
+                    modifier = Modifier.fillMaxWidth().padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("账单统计", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                        FourPointStar(color = colors.primary, modifier = Modifier.size(14.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("星轨账单统计", fontSize = 17.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
                         Spacer(modifier = Modifier.weight(1f))
-                        IconButton(onClick = { onShiftMonth(if (byYear) -12 else -1) }, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = { onShiftMonth(if (byYear) -12 else -1) }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Rounded.ChevronLeft, contentDescription = "上一周期")
                         }
                         Text(
                             text = if (byYear) "${yearMonth.first}年" else "${yearMonth.first}年${yearMonth.second}月",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                            fontWeight = FontWeight.Bold,
                             color = colors.textPrimary
                         )
-                        IconButton(onClick = { onShiftMonth(if (byYear) 12 else 1) }, modifier = Modifier.size(30.dp)) {
+                        IconButton(onClick = { onShiftMonth(if (byYear) 12 else 1) }, modifier = Modifier.size(28.dp)) {
                             Icon(Icons.Rounded.ChevronRight, contentDescription = "下一周期")
                         }
                     }
@@ -184,7 +187,7 @@ fun StatsScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(selected = !byYear, onClick = { byYear = false; selectedSliceIndex = -1 }, label = { Text("按月") })
                         FilterChip(selected = byYear, onClick = { byYear = true; selectedSliceIndex = -1 }, label = { Text("按年") })
-                        Spacer(modifier = Modifier.width(8.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
                         FilterChip(
                             selected = targetType == TransactionType.EXPENSE,
                             onClick = { targetType = TransactionType.EXPENSE; selectedSliceIndex = -1 },
@@ -200,12 +203,11 @@ fun StatsScreen(
             }
         }
 
-        // Donut Chart Card
         item(key = "donut") {
             Surface(
-                shape = RoundedCornerShape(22.dp),
+                shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder)
+                border = BorderStroke(1.2.dp, colors.cardBorder)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(18.dp),
@@ -215,7 +217,7 @@ fun StatsScreen(
                     val activeSlice = slices.getOrNull(selectedSliceIndex)
                     Box(contentAlignment = Alignment.Center, modifier = Modifier.size(196.dp)) {
                         Canvas(modifier = Modifier.size(180.dp)) {
-                            val strokeWidth = 28.dp.toPx()
+                            val strokeWidth = 26.dp.toPx()
                             val inset = strokeWidth / 2f
                             val arcSize = Size(size.width - strokeWidth, size.height - strokeWidth)
                             if (slices.isEmpty()) {
@@ -232,11 +234,11 @@ fun StatsScreen(
                                 var start = -90f
                                 slices.forEachIndexed { idx, slice ->
                                     val sweep = (slice.ratio * 360f).coerceAtLeast(2f)
-                                    val width = if (idx == selectedSliceIndex) strokeWidth * 1.18f else strokeWidth
+                                    val width = if (idx == selectedSliceIndex) strokeWidth * 1.2f else strokeWidth
                                     drawArc(
                                         color = slice.color,
                                         startAngle = start,
-                                        sweepAngle = (sweep - 1.2f).coerceAtLeast(1f),
+                                        sweepAngle = (sweep - 1.5f).coerceAtLeast(1f),
                                         useCenter = false,
                                         topLeft = Offset(inset, inset),
                                         size = arcSize,
@@ -249,30 +251,23 @@ fun StatsScreen(
 
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                text = activeSlice?.category ?: if (targetType == TransactionType.EXPENSE) "总支出" else "总收入",
+                                text = activeSlice?.let { "${CategoryVisuals.emojiFor(it.category)} ${it.category}" }
+                                    ?: if (targetType == TransactionType.EXPENSE) "总支出" else "总收入",
                                 fontSize = 12.sp,
                                 color = colors.textSecondary
                             )
                             Text(
                                 text = MoneyFormat.formatYuanSymbol(activeSlice?.totalCents ?: totalCents),
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 19.sp,
+                                fontWeight = FontWeight.Black,
                                 color = colors.textPrimary
                             )
-                            if (activeSlice != null) {
-                                Text(
-                                    text = "${(activeSlice.ratio * 100).toInt()}% · ${activeSlice.count}笔",
-                                    fontSize = 11.sp,
-                                    color = activeSlice.color,
-                                    fontWeight = FontWeight.SemiBold
-                                )
-                            } else {
-                                Text(
-                                    text = "共 ${periodTxs.size} 笔",
-                                    fontSize = 11.sp,
-                                    color = colors.textSecondary
-                                )
-                            }
+                            Text(
+                                text = activeSlice?.let { "${(it.ratio * 100).toInt()}% · ${it.count}笔" } ?: "共 ${periodTxs.size} 笔",
+                                fontSize = 11.sp,
+                                color = activeSlice?.color ?: colors.primary,
+                                fontWeight = FontWeight.Bold
+                            )
                         }
                     }
 
@@ -281,13 +276,13 @@ fun StatsScreen(
                     } else {
                         Column(
                             modifier = Modifier.fillMaxWidth(),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
                             slices.forEachIndexed { idx, slice ->
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(12.dp))
+                                        .clip(RoundedCornerShape(14.dp))
                                         .background(if (selectedSliceIndex == idx) colors.primarySoft else Color.Transparent)
                                         .clickable {
                                             selectedSliceIndex = if (selectedSliceIndex == idx) -1 else idx
@@ -295,33 +290,28 @@ fun StatsScreen(
                                         .padding(horizontal = 8.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(10.dp)
-                                            .clip(CircleShape)
-                                            .background(slice.color)
-                                    )
-                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(CategoryVisuals.emojiFor(slice.category), fontSize = 18.sp)
+                                    Spacer(modifier = Modifier.width(10.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(modifier = Modifier.fillMaxWidth()) {
                                             Text(
                                                 text = "${slice.category}（${slice.count}笔）",
                                                 fontSize = 13.sp,
-                                                fontWeight = FontWeight.Medium,
+                                                fontWeight = FontWeight.Bold,
                                                 color = colors.textPrimary
                                             )
                                             Spacer(modifier = Modifier.weight(1f))
                                             Text(
                                                 text = "${MoneyFormat.formatYuanSymbol(slice.totalCents)} · ${(slice.ratio * 100).toInt()}%",
                                                 fontSize = 12.sp,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Bold,
                                                 color = colors.textPrimary
                                             )
                                         }
                                         Spacer(modifier = Modifier.height(4.dp))
                                         LinearProgressIndicator(
                                             progress = { slice.ratio },
-                                            modifier = Modifier.fillMaxWidth().height(5.dp).clip(RoundedCornerShape(99.dp)),
+                                            modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(99.dp)),
                                             color = slice.color,
                                             trackColor = colors.primarySoft
                                         )
@@ -334,37 +324,34 @@ fun StatsScreen(
             }
         }
 
-        // Daily sparkline (monthly view)
         if (!byYear && dailyBars.isNotEmpty()) {
             item(key = "daily") {
                 val maxVal = (dailyBars.maxOrNull() ?: 0L).coerceAtLeast(1L)
                 Surface(
-                    shape = RoundedCornerShape(20.dp),
+                    shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                     color = colors.card,
-                    border = BorderStroke(1.dp, colors.cardBorder)
+                    border = BorderStroke(1.2.dp, colors.cardBorder)
                 ) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(16.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Text(
-                            text = "本月每日走势",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.textPrimary
-                        )
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            FourPointStar(color = colors.primary, modifier = Modifier.size(11.dp))
+                            Text("每日花销星柱", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                        }
                         Row(
                             modifier = Modifier.fillMaxWidth().height(84.dp),
                             horizontalArrangement = Arrangement.spacedBy(3.dp),
                             verticalAlignment = Alignment.Bottom
                         ) {
                             dailyBars.forEach { cents ->
-                                val ratio = (cents.toFloat() / maxVal.toFloat()).coerceIn(0.05f, 1f)
+                                val ratio = (cents.toFloat() / maxVal.toFloat()).coerceIn(0.06f, 1f)
                                 Box(
                                     modifier = Modifier
                                         .weight(1f)
-                                        .height((76 * if (cents == 0L) 0.05f else ratio).dp)
-                                        .clip(RoundedCornerShape(topStart = 4.dp, topEnd = 4.dp))
+                                        .height((76 * if (cents == 0L) 0.06f else ratio).dp)
+                                        .clip(RoundedCornerShape(topStart = 5.dp, topEnd = 5.dp))
                                         .background(
                                             if (cents == 0L) colors.primarySoft
                                             else if (targetType == TransactionType.EXPENSE) colors.expense else colors.income
@@ -384,28 +371,30 @@ fun StatsScreen(
             }
         }
 
-        // Channel breakdown
         item(key = "channels") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder)
+                border = BorderStroke(1.2.dp, colors.cardBorder)
             ) {
                 Column(
                     modifier = Modifier.fillMaxWidth().padding(16.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("支付渠道占比", fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        FourPointStar(color = colors.primary, modifier = Modifier.size(11.dp))
+                        Text("支付渠道分布", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                    }
                     channelTotals.forEach { (label, sum, tint) ->
                         val ratio = if (totalCents > 0L) sum.toFloat() / totalCents.toFloat() else 0f
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(modifier = Modifier.fillMaxWidth()) {
-                                Text(label, fontSize = 13.sp, color = colors.textPrimary)
+                                Text(label, fontSize = 13.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
                                 Spacer(modifier = Modifier.weight(1f))
                                 Text(
                                     text = "${MoneyFormat.formatYuanSymbol(sum)} (${(ratio * 100).toInt()}%)",
                                     fontSize = 12.sp,
-                                    fontWeight = FontWeight.SemiBold,
+                                    fontWeight = FontWeight.Bold,
                                     color = tint
                                 )
                             }

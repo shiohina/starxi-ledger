@@ -1,7 +1,6 @@
 package com.starxi.meowledger.ui.components
 
 import androidx.compose.foundation.BorderStroke
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,7 +21,6 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -30,7 +28,6 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,34 +51,32 @@ import com.starxi.meowledger.data.PaymentChannel
 import com.starxi.meowledger.data.RecordSource
 import com.starxi.meowledger.data.TransactionEntity
 import com.starxi.meowledger.data.TransactionType
+import com.starxi.meowledger.ui.theme.FourPointStar
 import com.starxi.meowledger.ui.theme.LocalStarXiColors
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
 fun TransactionEditorSheet(
     editingTx: TransactionEntity?,
-    prefillTx: TransactionEntity?,
     onDismiss: () -> Unit,
-    onRequestVoiceInput: () -> Unit,
     onSave: (TransactionEntity) -> Unit,
     onDelete: ((TransactionEntity) -> Unit)?
 ) {
     val colors = LocalStarXiColors.current
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    val initial = editingTx ?: prefillTx
 
-    var type by remember(initial) { mutableStateOf(initial?.type ?: TransactionType.EXPENSE) }
-    var amountText by remember(initial) {
+    var type by remember(editingTx) { mutableStateOf(editingTx?.type ?: TransactionType.EXPENSE) }
+    var amountText by remember(editingTx) {
         mutableStateOf(
-            if (initial != null && initial.amountCents > 0L) MoneyFormat.formatCents(initial.amountCents) else ""
+            if (editingTx != null && editingTx.amountCents > 0L) MoneyFormat.formatCents(editingTx.amountCents) else ""
         )
     }
-    var category by remember(initial) {
-        mutableStateOf(initial?.category ?: LedgerCategories.listFor(type).first())
+    var category by remember(editingTx) {
+        mutableStateOf(editingTx?.category ?: LedgerCategories.listFor(type).first())
     }
-    var channel by remember(initial) { mutableStateOf(initial?.channel ?: PaymentChannel.MANUAL) }
-    var merchant by remember(initial) { mutableStateOf(initial?.merchant ?: "") }
-    var note by remember(initial) { mutableStateOf(initial?.note ?: "") }
+    var channel by remember(editingTx) { mutableStateOf(editingTx?.channel ?: PaymentChannel.MANUAL) }
+    var merchant by remember(editingTx) { mutableStateOf(editingTx?.merchant ?: "") }
+    var note by remember(editingTx) { mutableStateOf(editingTx?.note ?: "") }
     var errorMsg by remember { mutableStateOf<String?>(null) }
 
     val categories = LedgerCategories.listFor(type)
@@ -94,7 +89,7 @@ fun TransactionEditorSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = colors.card
+        containerColor = colors.card.copy(alpha = 0.98f)
     ) {
         Column(
             modifier = Modifier
@@ -109,27 +104,15 @@ fun TransactionEditorSheet(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                FourPointStar(color = colors.primary, modifier = Modifier.size(14.dp))
+                Spacer(modifier = Modifier.width(6.dp))
                 Text(
                     text = if (editingTx != null) "修改账单" else "记一笔",
-                    fontSize = 19.sp,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.ExtraBold,
                     color = colors.textPrimary
                 )
                 Spacer(modifier = Modifier.weight(1f))
-                OutlinedButton(
-                    onClick = onRequestVoiceInput,
-                    shape = RoundedCornerShape(14.dp),
-                    border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.5f))
-                ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Mic,
-                        contentDescription = "语音速记",
-                        tint = colors.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("语音速记", fontSize = 12.sp, color = colors.primary)
-                }
                 if (editingTx != null && onDelete != null) {
                     IconButton(onClick = { onDelete(editingTx) }) {
                         Icon(
@@ -141,7 +124,6 @@ fun TransactionEditorSheet(
                 }
             }
 
-            // Expense / Income toggle
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 listOf(
                     TransactionType.EXPENSE to "支出",
@@ -155,7 +137,7 @@ fun TransactionEditorSheet(
                             .clickable { type = value },
                         shape = RoundedCornerShape(14.dp),
                         color = if (selected) accent.copy(alpha = 0.16f) else Color.Transparent,
-                        border = BorderStroke(1.dp, if (selected) accent else colors.cardBorder)
+                        border = BorderStroke(1.2.dp, if (selected) accent else colors.cardBorder)
                     ) {
                         Box(
                             modifier = Modifier.padding(vertical = 10.dp),
@@ -185,8 +167,7 @@ fun TransactionEditorSheet(
                 shape = RoundedCornerShape(14.dp)
             )
 
-            // Categories
-            Text("分类", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textSecondary)
+            Text("分类", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
             FlowRow(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -195,13 +176,12 @@ fun TransactionEditorSheet(
                     FilterChip(
                         selected = category == cat,
                         onClick = { category = cat },
-                        label = { Text(cat, fontSize = 12.sp) }
+                        label = { Text("${CategoryVisuals.emojiFor(cat)} $cat", fontSize = 12.sp) }
                     )
                 }
             }
 
-            // Channel
-            Text("渠道", fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.textSecondary)
+            Text("渠道", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = colors.textSecondary)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 listOf(
                     PaymentChannel.WECHAT to "微信支付",
@@ -263,7 +243,7 @@ fun TransactionEditorSheet(
                             channel = channel,
                             merchant = merchant.trim().ifBlank { category },
                             note = note.trim(),
-                            source = prefillTx?.source ?: RecordSource.MANUAL,
+                            source = RecordSource.MANUAL,
                             timestampMillis = now,
                             createdAtMillis = now
                         )
@@ -277,9 +257,9 @@ fun TransactionEditorSheet(
                 colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
             ) {
                 Text(
-                    text = if (editingTx != null) "保存修改" else "记入账本",
+                    text = if (editingTx != null) "保存修改 ✦" else "记入星汐账本 ✦",
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold
+                    fontWeight = FontWeight.ExtraBold
                 )
             }
         }

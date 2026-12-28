@@ -1,9 +1,9 @@
 package com.starxi.meowledger.ui.screens
 
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -21,19 +21,15 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.ChevronLeft
-import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -47,8 +43,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
@@ -63,7 +57,8 @@ import com.starxi.meowledger.data.PaymentChannel
 import com.starxi.meowledger.data.RecordSource
 import com.starxi.meowledger.data.TransactionEntity
 import com.starxi.meowledger.data.TransactionType
-import com.starxi.meowledger.ui.components.XiCompanionCard
+import com.starxi.meowledger.ui.components.CategoryVisuals
+import com.starxi.meowledger.ui.components.XiHeroStageCard
 import com.starxi.meowledger.ui.theme.FourPointStar
 import com.starxi.meowledger.ui.theme.LocalStarXiColors
 import java.text.SimpleDateFormat
@@ -134,34 +129,23 @@ fun LedgerScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 112.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 8.dp, bottom = 118.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
-        // Header + Month Summary Card
-        item(key = "summary") {
-            MonthSummaryCard(
+        item(key = "hero_stage") {
+            XiHeroStageCard(
                 yearMonth = yearMonth,
                 expenseCents = totalExpense,
                 incomeCents = totalIncome,
                 budgetCents = settings.monthlyBudgetCents,
+                latestTransaction = monthTxs.firstOrNull(),
+                skin = settings.skin,
+                animeCompanionMode = settings.animeCompanionMode,
                 onShiftMonth = onShiftMonth,
                 onClickBudget = { showBudgetDialog = true }
             )
         }
 
-        // Anime Companion Bubble
-        if (settings.animeCompanionMode) {
-            item(key = "companion") {
-                XiCompanionCard(
-                    skin = settings.skin,
-                    monthExpenseCents = totalExpense,
-                    monthBudgetCents = settings.monthlyBudgetCents,
-                    latestTransaction = monthTxs.firstOrNull()
-                )
-            }
-        }
-
-        // Search + Filter Chips
         item(key = "search_filter") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutlinedTextField(
@@ -179,16 +163,12 @@ fun LedgerScreen(
                     trailingIcon = {
                         if (searchQuery.isNotEmpty()) {
                             IconButton(onClick = { searchQuery = "" }) {
-                                Icon(
-                                    imageVector = Icons.Rounded.Close,
-                                    contentDescription = "清除",
-                                    modifier = Modifier.size(18.dp)
-                                )
+                                Icon(Icons.Rounded.Close, contentDescription = "清除", modifier = Modifier.size(18.dp))
                             }
                         }
                     },
                     singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape((colors.cardRadiusDp - 6).coerceAtLeast(8).dp),
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -228,10 +208,12 @@ fun LedgerScreen(
                             .padding(top = 4.dp, start = 4.dp, end = 4.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
+                        FourPointStar(color = colors.primary, modifier = Modifier.size(9.dp))
+                        Spacer(modifier = Modifier.width(5.dp))
                         Text(
                             text = dayLabel,
                             fontSize = 12.sp,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             color = colors.textSecondary
                         )
                         Spacer(modifier = Modifier.weight(1f))
@@ -239,6 +221,7 @@ fun LedgerScreen(
                             Text(
                                 text = "收 ${MoneyFormat.formatYuanSymbol(dayIncome)}",
                                 fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = colors.income,
                                 modifier = Modifier.padding(end = 8.dp)
                             )
@@ -247,6 +230,7 @@ fun LedgerScreen(
                             Text(
                                 text = "支 ${MoneyFormat.formatYuanSymbol(dayExpense)}",
                                 fontSize = 11.sp,
+                                fontWeight = FontWeight.SemiBold,
                                 color = colors.expense
                             )
                         }
@@ -254,7 +238,7 @@ fun LedgerScreen(
                 }
 
                 items(dayList, key = { it.id }) { tx ->
-                    TransactionRowCard(
+                    StickerTransactionCard(
                         tx = tx,
                         timeText = timeFormat.format(Date(tx.timestampMillis)),
                         onClick = { onEditTransaction(tx) }
@@ -268,15 +252,26 @@ fun LedgerScreen(
         var budgetInput by remember { mutableStateOf(MoneyFormat.formatCents(settings.monthlyBudgetCents)) }
         AlertDialog(
             onDismissRequest = { showBudgetDialog = false },
-            title = { Text("设置月度预算（元）") },
+            title = { Text("✦ 设置月度星能预算（元）", fontSize = 16.sp, fontWeight = FontWeight.Bold) },
             text = {
-                OutlinedTextField(
-                    value = budgetInput,
-                    onValueChange = { budgetInput = it },
-                    prefix = { Text("¥ ") },
-                    singleLine = true,
-                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                    OutlinedTextField(
+                        value = budgetInput,
+                        onValueChange = { budgetInput = it },
+                        prefix = { Text("¥ ") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("1000", "2000", "3000", "5000").forEach { quick ->
+                            FilterChip(
+                                selected = budgetInput == quick || budgetInput == "$quick.00",
+                                onClick = { budgetInput = quick },
+                                label = { Text("¥$quick", fontSize = 11.sp) }
+                            )
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(
@@ -298,145 +293,7 @@ fun LedgerScreen(
 }
 
 @Composable
-private fun MonthSummaryCard(
-    yearMonth: Pair<Int, Int>,
-    expenseCents: Long,
-    incomeCents: Long,
-    budgetCents: Long,
-    onShiftMonth: (Int) -> Unit,
-    onClickBudget: () -> Unit
-) {
-    val colors = LocalStarXiColors.current
-    val balanceCents = incomeCents - expenseCents
-    val rawProgress = if (budgetCents > 0L) (expenseCents.toFloat() / budgetCents.toFloat()).coerceIn(0f, 1f) else 0f
-    val animProgress by animateFloatAsState(targetValue = rawProgress, label = "budget_bar")
-
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(24.dp),
-        border = BorderStroke(1.dp, colors.cardBorder),
-        shadowElevation = 3.dp
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .background(
-                    Brush.linearGradient(
-                        listOf(
-                            colors.primary.copy(alpha = if (colors.isDark) 0.34f else 0.16f),
-                            colors.card,
-                            colors.expense.copy(alpha = if (colors.isDark) 0.16f else 0.08f)
-                        )
-                    )
-                )
-                .padding(18.dp)
-        ) {
-            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    FourPointStar(color = colors.primary, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(6.dp))
-                    Text(
-                        text = "星汐账本",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = colors.textPrimary
-                    )
-                    Spacer(modifier = Modifier.weight(1f))
-                    IconButton(onClick = { onShiftMonth(-1) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.ChevronLeft, contentDescription = "上月", tint = colors.textPrimary)
-                    }
-                    Text(
-                        text = "${yearMonth.first}年${yearMonth.second}月",
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = colors.textPrimary
-                    )
-                    IconButton(onClick = { onShiftMonth(1) }, modifier = Modifier.size(30.dp)) {
-                        Icon(Icons.Rounded.ChevronRight, contentDescription = "下月", tint = colors.textPrimary)
-                    }
-                }
-
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Column {
-                        Text("本月支出", fontSize = 12.sp, color = colors.textSecondary)
-                        Text(
-                            text = MoneyFormat.formatYuanSymbol(expenseCents),
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = colors.expense
-                        )
-                    }
-                    Column(horizontalAlignment = Alignment.End) {
-                        Text("本月收入", fontSize = 12.sp, color = colors.textSecondary)
-                        Text(
-                            text = MoneyFormat.formatYuanSymbol(incomeCents),
-                            fontSize = 18.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = colors.income
-                        )
-                        Text(
-                            text = "结余 ${if (balanceCents >= 0) "+" else "-"}${MoneyFormat.formatYuanSymbol(kotlin.math.abs(balanceCents))}",
-                            fontSize = 11.sp,
-                            color = colors.textSecondary
-                        )
-                    }
-                }
-
-                // Budget progress bar
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .clickable { onClickBudget() }
-                        .padding(vertical = 2.dp),
-                    verticalArrangement = Arrangement.spacedBy(5.dp)
-                ) {
-                    Row(modifier = Modifier.fillMaxWidth()) {
-                        Text(
-                            text = if (budgetCents > 0L) {
-                                val remain = budgetCents - expenseCents
-                                if (remain >= 0) "月度预算剩余 ${MoneyFormat.formatYuanSymbol(remain)}"
-                                else "已超预算 ${MoneyFormat.formatYuanSymbol(-remain)}"
-                            } else {
-                                "点击设置月度预算"
-                            },
-                            fontSize = 11.sp,
-                            color = if (budgetCents > 0L && expenseCents >= budgetCents * 85L / 100L) colors.expense else colors.textSecondary
-                        )
-                        Spacer(modifier = Modifier.weight(1f))
-                        if (budgetCents > 0L) {
-                            Text(
-                                text = "预算 ${MoneyFormat.formatYuanSymbol(budgetCents)}",
-                                fontSize = 11.sp,
-                                color = colors.primary,
-                                fontWeight = FontWeight.Medium
-                            )
-                        }
-                    }
-                    LinearProgressIndicator(
-                        progress = { animProgress },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(7.dp)
-                            .clip(RoundedCornerShape(99.dp)),
-                        color = if (rawProgress >= 0.85f) colors.expense else colors.primary,
-                        trackColor = colors.primarySoft,
-                        strokeCap = StrokeCap.Round
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun TransactionRowCard(
+private fun StickerTransactionCard(
     tx: TransactionEntity,
     timeText: String,
     onClick: () -> Unit
@@ -444,38 +301,60 @@ private fun TransactionRowCard(
     val colors = LocalStarXiColors.current
     val isIncome = tx.type == TransactionType.INCOME
     val amountColor = if (isIncome) colors.income else colors.expense
-    val badgeBg = if (isIncome) colors.incomeSoft else colors.primarySoft
+    val accentBarColor = if (isIncome) colors.income else colors.primary
+    val rowRadius = (colors.cardRadiusDp - 3).coerceAtLeast(8).dp
 
     Surface(
         modifier = Modifier
             .fillMaxWidth()
             .clickable { onClick() },
-        shape = RoundedCornerShape(18.dp),
+        shape = RoundedCornerShape(rowRadius),
         color = colors.card,
-        border = BorderStroke(1.dp, colors.cardBorder)
+        border = BorderStroke(1.1.dp, colors.cardBorder),
+        shadowElevation = 2.dp
     ) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 14.dp, vertical = 12.dp),
+                .padding(end = 14.dp, top = 11.dp, bottom = 11.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
+            // Left vertical starlight accent strip
             Box(
                 modifier = Modifier
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(badgeBg),
+                    .width(4.dp)
+                    .height(34.dp)
+                    .clip(RoundedCornerShape(topEnd = 4.dp, bottomEnd = 4.dp))
+                    .background(accentBarColor.copy(alpha = 0.78f))
+            )
+
+            Spacer(modifier = Modifier.width(10.dp))
+
+            // Sticker category badge
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(
+                        Brush.linearGradient(
+                            if (isIncome) {
+                                listOf(colors.incomeSoft, colors.primarySoft)
+                            } else {
+                                listOf(colors.primarySoft, colors.expenseSoft)
+                            }
+                        )
+                    )
+                    .border(
+                        1.2.dp,
+                        (if (isIncome) colors.income else colors.primary).copy(alpha = 0.30f),
+                        RoundedCornerShape(14.dp)
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Text(
-                    text = tx.category.take(1),
-                    fontSize = 15.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = if (isIncome) colors.income else colors.primary
-                )
+                Text(text = CategoryVisuals.emojiFor(tx.category), fontSize = 18.sp)
             }
 
-            Spacer(modifier = Modifier.width(12.dp))
+            Spacer(modifier = Modifier.width(11.dp))
 
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -485,7 +364,7 @@ private fun TransactionRowCard(
                     Text(
                         text = tx.merchant.ifBlank { tx.category },
                         fontSize = 14.sp,
-                        fontWeight = FontWeight.SemiBold,
+                        fontWeight = FontWeight.Bold,
                         color = colors.textPrimary,
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
@@ -514,7 +393,7 @@ private fun TransactionRowCard(
             Text(
                 text = "${if (isIncome) "+" else "-"}${MoneyFormat.formatYuanSymbol(tx.amountCents)}",
                 fontSize = 15.sp,
-                fontWeight = FontWeight.Bold,
+                fontWeight = FontWeight.Black,
                 color = amountColor
             )
         }
@@ -527,18 +406,18 @@ private fun ChannelTag(channel: String) {
     val (label, tint) = when (channel) {
         PaymentChannel.WECHAT -> "微信" to colors.wechat
         PaymentChannel.ALIPAY -> "支付宝" to colors.alipay
-        else -> "手动" to colors.textSecondary
+        else -> "手动" to colors.primary
     }
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(tint.copy(alpha = 0.14f))
-            .padding(horizontal = 5.dp, vertical = 1.dp)
+            .background(tint.copy(alpha = 0.15f))
+            .padding(horizontal = 6.dp, vertical = 1.5.dp)
     ) {
         Text(
             text = label,
             fontSize = 10.sp,
-            fontWeight = FontWeight.Medium,
+            fontWeight = FontWeight.ExtraBold,
             color = tint
         )
     }
@@ -552,9 +431,9 @@ private fun EmptyLedgerCard(
     val colors = LocalStarXiColors.current
     Surface(
         modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(colors.cardRadiusDp.dp),
         color = colors.card,
-        border = BorderStroke(1.dp, colors.cardBorder)
+        border = BorderStroke(1.2.dp, colors.cardBorder)
     ) {
         Column(
             modifier = Modifier
@@ -567,19 +446,19 @@ private fun EmptyLedgerCard(
                 painter = painterResource(id = R.drawable.xi_empty_state),
                 contentDescription = null,
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.height(148.dp)
+                modifier = Modifier.height(142.dp)
             )
             Text(
-                text = if (isSearching) "没有找到符合条件的账单喔" else "本月账本还是空空的呢 ✨",
+                text = if (isSearching) "没有找到匹配的账单呢 ✨" else "本月账本还是空空的呢 ✨",
                 fontSize = 15.sp,
-                fontWeight = FontWeight.SemiBold,
+                fontWeight = FontWeight.Bold,
                 color = colors.textPrimary
             )
             Text(
                 text = if (isSearching) {
                     "换个关键词或者切回「全部」看看吧"
                 } else {
-                    "去设置开启通知监听后，微信/支付宝付款时${companionName}就会自动帮你记下；也可以点右下角手动或语音记一笔喵"
+                    "去设置开启通知读取后，微信/支付宝付款时${companionName}就会自动静默记好；也可以点右下角 ＋ 手动记一笔喵"
                 },
                 fontSize = 12.sp,
                 color = colors.textSecondary,

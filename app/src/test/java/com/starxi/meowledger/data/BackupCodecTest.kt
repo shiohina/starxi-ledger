@@ -45,11 +45,9 @@ class BackupCodecTest {
         assertTrue(firstLine.contains("分类"))
         assertTrue(firstLine.contains("备注"))
 
-        // 含逗号/引号/换行的字段必须整体用双引号包裹，内部引号翻倍
         assertTrue(csv.contains("\"老王,面馆\"\"总店\"\"\n分店\""))
         assertTrue(csv.contains("\"加了,一份牛肉\""))
 
-        // 普通字段不应被额外包裹引号
         assertTrue(csv.contains(",普通公司,"))
         assertFalse(csv.contains("\"普通公司\""))
         assertTrue(csv.contains(",28.50,"))
@@ -68,7 +66,7 @@ class BackupCodecTest {
                     merchant = "张三\"设计\"",
                     note = "第一行\n第二行\r\n第三行\\反斜杠，逗号，emoji 🌟",
                     channel = PaymentChannel.ALIPAY,
-                    source = RecordSource.VOICE,
+                    source = RecordSource.AUTO_ACCESSIBILITY,
                     timestampMillis = 1_800_000_000_123L,
                     rawSignature = "sig_abc_123",
                     createdAtMillis = 1_800_000_000_999L
@@ -106,7 +104,7 @@ class BackupCodecTest {
                 )
             ),
             skin = CustomSkinConfig(
-                presetId = "cyber_night",
+                presetId = "shrine_crimson",
                 useCustomColors = true,
                 customPrimaryHex = 0xFF112233,
                 customExpenseHex = 0xFF445566,
@@ -117,7 +115,12 @@ class BackupCodecTest {
                 wallpaperAlpha = 0.37f,
                 customAvatarPath = "/data/user/0/com.starxi.meowledger/files/avatar.png",
                 companionName = "星汐",
-                userTitle = "小鱼"
+                userTitle = "小鱼",
+                cardAlpha = 0.76f,
+                cornerRadiusDp = 28,
+                fontScale = 1.12f,
+                stardustEnabled = false,
+                wallpaperBlurDp = 9.5f
             ),
             exportedAtMillis = 1_800_000_123_456L
         )
@@ -145,5 +148,30 @@ class BackupCodecTest {
         assertTrue(restored.transactions.isEmpty())
         assertTrue(restored.customRules.isEmpty())
         assertEquals(42L, restored.exportedAtMillis)
+    }
+
+    @Test
+    fun importLegacyV1SkinUsesV11DefaultsForNewFields() {
+        val legacy = """
+            {
+              "formatVersion": 1,
+              "transactions": [],
+              "customRules": [],
+              "skin": {
+                "presetId": "cream_cheese",
+                "useCustomColors": false,
+                "companionName": "汐",
+                "userTitle": "主人"
+              }
+            }
+        """.trimIndent()
+        val restored = BackupCodec.importJson(legacy)
+        val skin = restored.skin!!
+        assertEquals("cream_cheese", skin.presetId)
+        assertEquals(0.88f, skin.cardAlpha)
+        assertEquals(22, skin.cornerRadiusDp)
+        assertEquals(1.0f, skin.fontScale)
+        assertTrue(skin.stardustEnabled)
+        assertEquals(4f, skin.wallpaperBlurDp)
     }
 }

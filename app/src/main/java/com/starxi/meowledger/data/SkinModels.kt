@@ -13,42 +13,62 @@ enum class SkinPreset(
     STARLIGHT_XI(
         id = "starlight_xi",
         displayName = "星辰淡紫",
-        tagline = "汐专属 · 奶白夜紫 + 桃粉/琥珀金异色",
+        tagline = "汐专属",
         primaryHex = 0xFF8B7CFF,
         expenseHex = 0xFFF46B96,
         incomeHex = 0xFFE5A429,
         lightBgHex = 0xFFFAF7FF,
-        darkBgHex = 0xFF141122
+        darkBgHex = 0xFF131022
     ),
     SAKURA_CREAM(
         id = "sakura_cream",
-        displayName = "樱花奶油",
-        tagline = "暖米白纸感 + 樱花粉轻手账",
+        displayName = "樱花手账",
+        tagline = "奶油粉",
         primaryHex = 0xFFE87EA1,
-        expenseHex = 0xFFE05A7A,
-        incomeHex = 0xFF4CA87B,
-        lightBgHex = 0xFFFFF8F6,
-        darkBgHex = 0xFF1F161B
+        expenseHex = 0xFFE05478,
+        incomeHex = 0xFF43A878,
+        lightBgHex = 0xFFFFF7F9,
+        darkBgHex = 0xFF1E1419
     ),
     STAR_MINT(
         id = "star_mint",
         displayName = "星海薄荷",
-        tagline = "冰蓝清透 + 珊瑚橘与翡翠绿",
-        primaryHex = 0xFF4BA6B8,
-        expenseHex = 0xFFEF7A62,
-        incomeHex = 0xFF39A87E,
-        lightBgHex = 0xFFF4FBFC,
-        darkBgHex = 0xFF101C22
+        tagline = "清透蓝",
+        primaryHex = 0xFF3FA7BA,
+        expenseHex = 0xFFEF785E,
+        incomeHex = 0xFF35A87D,
+        lightBgHex = 0xFFF3FBFC,
+        darkBgHex = 0xFF0F1B21
     ),
     CYBER_NIGHT(
         id = "cyber_night",
         displayName = "夜空霓虹",
-        tagline = "深空星辉 + 霓虹紫青高对比",
-        primaryHex = 0xFFA28CFF,
-        expenseHex = 0xFFFF6CA8,
-        incomeHex = 0xFF4CE3B5,
+        tagline = "暗夜紫",
+        primaryHex = 0xFFA58BFF,
+        expenseHex = 0xFFFF66A6,
+        incomeHex = 0xFF49E2B3,
         lightBgHex = 0xFFF3F1FF,
-        darkBgHex = 0xFF0E0D1A
+        darkBgHex = 0xFF0D0C19
+    ),
+    CREAM_CHEESE(
+        id = "cream_cheese",
+        displayName = "奶油芝士",
+        tagline = "暖日系",
+        primaryHex = 0xFFD99142,
+        expenseHex = 0xFFE6685C,
+        incomeHex = 0xFF5DA664,
+        lightBgHex = 0xFFFFFBF2,
+        darkBgHex = 0xFF1D1812
+    ),
+    SHRINE_CRIMSON(
+        id = "shrine_crimson",
+        displayName = "绯红巫女",
+        tagline = "和风红",
+        primaryHex = 0xFFD8566A,
+        expenseHex = 0xFFC93B52,
+        incomeHex = 0xFFD99A2B,
+        lightBgHex = 0xFFFFF6F6,
+        darkBgHex = 0xFF1E1215
     );
 
     companion object {
@@ -69,7 +89,12 @@ data class CustomSkinConfig(
     val wallpaperAlpha: Float = 0.22f,
     val customAvatarPath: String = "",
     val companionName: String = "汐",
-    val userTitle: String = "主人"
+    val userTitle: String = "主人",
+    val cardAlpha: Float = 0.88f,
+    val cornerRadiusDp: Int = 22,
+    val fontScale: Float = 1.0f,
+    val stardustEnabled: Boolean = true,
+    val wallpaperBlurDp: Float = 4f
 ) {
     val activePreset: SkinPreset get() = SkinPreset.fromId(presetId)
     val effectivePrimaryHex: Long get() = if (useCustomColors) customPrimaryHex else activePreset.primaryHex
@@ -81,9 +106,20 @@ data class CustomSkinConfig(
 
 data class VoiceConfig(
     val ttsEnabled: Boolean = false,
+    val voiceName: String = "",
+    val volume: Float = 0.85f,
     val ttsPitch: Float = 1.15f,
     val ttsSpeed: Float = 1.05f,
-    val customExpenseAudioPath: String = "",
-    val customIncomeAudioPath: String = "",
-    val customBudgetAlertAudioPath: String = ""
+    val triggerAuto: Boolean = true,
+    val triggerManual: Boolean = true,
+    val onlyExpense: Boolean = false,
+    val triggerBudgetAlert: Boolean = true,
+    val quietHoursEnabled: Boolean = true,
+    val quietStartHour: Int = 23,
+    val quietEndHour: Int = 8,
+    val templateStyle: String = "catgirl", // catgirl / tsundere / minimal / custom
+    val customTemplate: String = "{看板娘}记好啦，{称呼}刚刚{渠道}花了{金额}，分类{分类}喵～",
+    val expenseAudioPaths: List<String> = emptyList(),
+    val incomeAudioPaths: List<String> = emptyList(),
+    val budgetAlertAudioPaths: List<String> = emptyList()
 )

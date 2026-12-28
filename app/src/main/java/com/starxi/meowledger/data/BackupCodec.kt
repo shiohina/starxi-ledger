@@ -105,6 +105,11 @@ object BackupCodec {
                     .put("customAvatarPath", skin.customAvatarPath)
                     .put("companionName", skin.companionName)
                     .put("userTitle", skin.userTitle)
+                    .put("cardAlpha", skin.cardAlpha.toDouble())
+                    .put("cornerRadiusDp", skin.cornerRadiusDp)
+                    .put("fontScale", skin.fontScale.toDouble())
+                    .put("stardustEnabled", skin.stardustEnabled)
+                    .put("wallpaperBlurDp", skin.wallpaperBlurDp.toDouble())
             )
         } else {
             root.put("skin", JSONObject.NULL)
@@ -170,7 +175,12 @@ object BackupCodec {
                 wallpaperAlpha = s.optDouble("wallpaperAlpha", def.wallpaperAlpha.toDouble()).toFloat(),
                 customAvatarPath = s.optStr("customAvatarPath", def.customAvatarPath),
                 companionName = s.optStr("companionName", def.companionName),
-                userTitle = s.optStr("userTitle", def.userTitle)
+                userTitle = s.optStr("userTitle", def.userTitle),
+                cardAlpha = s.optDouble("cardAlpha", def.cardAlpha.toDouble()).toFloat(),
+                cornerRadiusDp = s.optInt("cornerRadiusDp", def.cornerRadiusDp),
+                fontScale = s.optDouble("fontScale", def.fontScale.toDouble()).toFloat(),
+                stardustEnabled = s.optBoolean("stardustEnabled", def.stardustEnabled),
+                wallpaperBlurDp = s.optDouble("wallpaperBlurDp", def.wallpaperBlurDp.toDouble()).toFloat()
             )
         }
 

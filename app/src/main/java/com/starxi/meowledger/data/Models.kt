@@ -26,14 +26,12 @@ object PaymentChannel {
 object RecordSource {
     const val AUTO_NOTIFICATION = "AUTO_NOTIFICATION"
     const val AUTO_ACCESSIBILITY = "AUTO_ACCESSIBILITY"
-    const val VOICE = "VOICE"
     const val MANUAL = "MANUAL"
     const val IMPORTED = "IMPORTED"
 
     fun label(source: String): String = when (source) {
         AUTO_NOTIFICATION -> "通知自动"
         AUTO_ACCESSIBILITY -> "支付页自动"
-        VOICE -> "语音速记"
         IMPORTED -> "备份导入"
         else -> "手动录入"
     }

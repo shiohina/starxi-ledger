@@ -39,3 +39,6 @@ Thumbs.db
 
 # Local friendly APK copy
 dist/
+
+# Local UI preview artifacts
+preview/

@@ -51,6 +51,8 @@ import com.starxi.meowledger.data.TransactionType
 import com.starxi.meowledger.parser.PaymentParser
 import com.starxi.meowledger.service.PermissionHealth
 import com.starxi.meowledger.ui.SandboxResult
+import com.starxi.meowledger.ui.components.CategoryVisuals
+import com.starxi.meowledger.ui.theme.FourPointStar
 import com.starxi.meowledger.ui.theme.LocalStarXiColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -67,6 +69,7 @@ fun RulesScreen(
     onToggleNotification: (Boolean) -> Unit,
     onToggleAccessibility: (Boolean) -> Unit,
     onRunSandbox: (packageName: String, title: String, text: String) -> Unit,
+    onSimulateAutoRecord: (packageName: String, title: String, text: String) -> Unit,
     onAddCustomRule: (keyword: String, category: String, type: String) -> Unit,
     onDeleteRule: (CategoryRuleEntity) -> Unit,
     onClearLogs: () -> Unit
@@ -85,26 +88,36 @@ fun RulesScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 100.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 12.dp, bottom = 112.dp),
+        verticalArrangement = Arrangement.spacedBy(13.dp)
     ) {
-        // Engine status card
+        item(key = "header") {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                modifier = Modifier.padding(horizontal = 4.dp)
+            ) {
+                FourPointStar(color = colors.primary, modifier = Modifier.size(14.dp))
+                Text("自动识别与规则", fontSize = 18.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+            }
+        }
+
         item(key = "engines") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder)
+                border = BorderStroke(1.2.dp, colors.cardBorder)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("自动识别引擎", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                    Text("自动识别通道", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("通知栏监听（主力·最省电）", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                            Text("通知栏监听（主力·省电）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                             Text(
-                                text = if (permissionHealth.notificationListenerGranted) "系统权限已授予 · 运行中" else "尚未开启系统通知使用权，请前往设置页授权",
+                                text = if (permissionHealth.notificationListenerGranted) "权限已开启 · 运行中" else "尚未授权，请去设置页打开",
                                 fontSize = 11.sp,
                                 color = if (permissionHealth.notificationListenerGranted) colors.wechat else colors.expense
                             )
@@ -113,9 +126,9 @@ fun RulesScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("支付页无障碍兜底（防微信漏记）", fontSize = 14.sp, fontWeight = FontWeight.Medium, color = colors.textPrimary)
+                            Text("支付页无障碍兜底", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                             Text(
-                                text = if (permissionHealth.accessibilityGranted) "仅限微信/支付宝支付完成页 · 已就绪" else "可选开启，弥补微信线下扫码不推通知的情况",
+                                text = if (permissionHealth.accessibilityGranted) "仅限微信/支付宝支付完成页 · 已就绪" else "可选：弥补微信线下扫码不推通知的情况",
                                 fontSize = 11.sp,
                                 color = if (permissionHealth.accessibilityGranted) colors.wechat else colors.textSecondary
                             )
@@ -126,53 +139,52 @@ fun RulesScreen(
             }
         }
 
-        // Parser Sandbox
         item(key = "sandbox") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder)
+                border = BorderStroke(1.2.dp, colors.cardBorder)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Text("解析调试沙盒", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
-                    Text("贴入微信或支付宝通知文案，立刻验证金额、商户和自动分类是否精准命中（不会写入真实账单）。", fontSize = 12.sp, color = colors.textSecondary)
+                    Text("解析测试沙盒", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = colors.textPrimary)
+                    Text("贴入微信或支付宝通知文案测试匹配结果，也可一键模拟真实静默入账。", fontSize = 12.sp, color = colors.textSecondary)
 
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                         OutlinedButton(onClick = {
                             sandboxPkg = PaymentParser.PKG_WECHAT
                             sandboxTitle = "微信支付"
                             sandboxText = "已支付¥18.50，收款方：瑞幸咖啡"
-                        }) { Text("微信付款示例", fontSize = 11.sp) }
+                        }) { Text("微信奶茶", fontSize = 11.sp) }
                         OutlinedButton(onClick = {
                             sandboxPkg = PaymentParser.PKG_ALIPAY
                             sandboxTitle = "支付宝交易提醒"
                             sandboxText = "你已向美团外卖付款32.80元"
-                        }) { Text("支付宝支出示例", fontSize = 11.sp) }
+                        }) { Text("支付宝外卖", fontSize = 11.sp) }
                         OutlinedButton(onClick = {
                             sandboxPkg = PaymentParser.PKG_ALIPAY
                             sandboxTitle = "收款通知"
                             sandboxText = "你已成功收款120.00元，来自小明的转账"
-                        }) { Text("收款示例", fontSize = 11.sp) }
+                        }) { Text("收款回血", fontSize = 11.sp) }
                         OutlinedButton(onClick = {
                             sandboxPkg = PaymentParser.PKG_ALIPAY
                             sandboxTitle = "支付宝交易提醒"
                             sandboxText = "你已从余额宝转出500.00元"
-                        }) { Text("内部转账过滤", fontSize = 11.sp) }
+                        }) { Text("余额宝过滤", fontSize = 11.sp) }
                     }
 
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         FilterChip(
                             selected = sandboxPkg == PaymentParser.PKG_WECHAT,
                             onClick = { sandboxPkg = PaymentParser.PKG_WECHAT },
-                            label = { Text("微信包名") }
+                            label = { Text("微信") }
                         )
                         FilterChip(
                             selected = sandboxPkg == PaymentParser.PKG_ALIPAY,
                             onClick = { sandboxPkg = PaymentParser.PKG_ALIPAY },
-                            label = { Text("支付宝包名") }
+                            label = { Text("支付宝") }
                         )
                     }
 
@@ -191,13 +203,22 @@ fun RulesScreen(
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
                     )
-                    Button(
-                        onClick = { onRunSandbox(sandboxPkg, sandboxTitle, sandboxText) },
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(14.dp),
-                        colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
-                    ) {
-                        Text("运行解析测试")
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = { onRunSandbox(sandboxPkg, sandboxTitle, sandboxText) },
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp)
+                        ) {
+                            Text("仅测试解析", fontSize = 12.sp)
+                        }
+                        Button(
+                            onClick = { onSimulateAutoRecord(sandboxPkg, sandboxTitle, sandboxText) },
+                            modifier = Modifier.weight(1.2f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
+                        ) {
+                            Text("模拟静默入账", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
 
                     if (sandboxResult != null) {
@@ -223,21 +244,20 @@ fun RulesScreen(
             }
         }
 
-        // Custom Category Rules
         item(key = "custom_rules") {
             Surface(
-                shape = RoundedCornerShape(20.dp),
+                shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                 color = colors.card,
-                border = BorderStroke(1.dp, colors.cardBorder)
+                border = BorderStroke(1.2.dp, colors.cardBorder)
             ) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(16.dp),
+                    modifier = Modifier.fillMaxWidth().padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        text = "自定义分类规则（高于内置 ${rules.count { it.isBuiltIn }} 条规则）",
-                        fontSize = 15.sp,
-                        fontWeight = FontWeight.Bold,
+                        text = "自定义关键词规则（优先于内置 ${rules.count { it.isBuiltIn }} 条）",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.ExtraBold,
                         color = colors.textPrimary
                     )
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -247,7 +267,7 @@ fun RulesScreen(
                                 newRuleType = TransactionType.EXPENSE
                                 newCategory = LedgerCategories.expenseCategories.first()
                             },
-                            label = { Text("支出规则") }
+                            label = { Text("支出") }
                         )
                         FilterChip(
                             selected = newRuleType == TransactionType.INCOME,
@@ -255,13 +275,13 @@ fun RulesScreen(
                                 newRuleType = TransactionType.INCOME
                                 newCategory = LedgerCategories.incomeCategories.first()
                             },
-                            label = { Text("收入规则") }
+                            label = { Text("收入") }
                         )
                     }
                     OutlinedTextField(
                         value = newKeyword,
                         onValueChange = { newKeyword = it },
-                        label = { Text("商户或文案关键词（如：楼下包子铺）") },
+                        label = { Text("商户或文案关键词（如：楼下小面）") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                         shape = RoundedCornerShape(12.dp)
@@ -271,7 +291,7 @@ fun RulesScreen(
                             FilterChip(
                                 selected = newCategory == cat,
                                 onClick = { newCategory = cat },
-                                label = { Text(cat, fontSize = 11.sp) }
+                                label = { Text("${CategoryVisuals.emojiFor(cat)} $cat", fontSize = 11.sp) }
                             )
                         }
                     }
@@ -286,7 +306,7 @@ fun RulesScreen(
                         shape = RoundedCornerShape(14.dp),
                         colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                     ) {
-                        Text("添加关键词规则")
+                        Text("添加规则")
                     }
 
                     if (customRules.isNotEmpty()) {
@@ -295,24 +315,20 @@ fun RulesScreen(
                                 Row(
                                     modifier = Modifier
                                         .fillMaxWidth()
-                                        .clip(RoundedCornerShape(10.dp))
+                                        .clip(RoundedCornerShape(12.dp))
                                         .background(colors.primarySoft)
                                         .padding(horizontal = 12.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Text(
-                                        text = "「${rule.keyword}」→ ${rule.category}",
+                                        text = "「${rule.keyword}」→ ${CategoryVisuals.emojiFor(rule.category)} ${rule.category}",
                                         fontSize = 13.sp,
+                                        fontWeight = FontWeight.Medium,
                                         color = colors.textPrimary,
                                         modifier = Modifier.weight(1f)
                                     )
                                     IconButton(onClick = { onDeleteRule(rule) }, modifier = Modifier.size(28.dp)) {
-                                        Icon(
-                                            Icons.Rounded.DeleteOutline,
-                                            contentDescription = "删除规则",
-                                            tint = colors.expense,
-                                            modifier = Modifier.size(18.dp)
-                                        )
+                                        Icon(Icons.Rounded.DeleteOutline, contentDescription = "删除", tint = colors.expense, modifier = Modifier.size(18.dp))
                                     }
                                 }
                             }
@@ -322,7 +338,6 @@ fun RulesScreen(
             }
         }
 
-        // Capture logs header
         item(key = "log_header") {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
@@ -332,7 +347,7 @@ fun RulesScreen(
                 Spacer(modifier = Modifier.weight(1f))
                 if (logs.isNotEmpty()) {
                     TextButton(onClick = onClearLogs) {
-                        Text("清空日志", fontSize = 12.sp)
+                        Text("清空", fontSize = 12.sp)
                     }
                 }
             }
@@ -341,12 +356,12 @@ fun RulesScreen(
         if (logs.isEmpty()) {
             item(key = "no_logs") {
                 Surface(
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(colors.cardRadiusDp.dp),
                     color = colors.card,
-                    border = BorderStroke(1.dp, colors.cardBorder)
+                    border = BorderStroke(1.2.dp, colors.cardBorder)
                 ) {
                     Text(
-                        text = "暂无捕获记录。开启权限后，收到微信/支付宝付款通知时会把解析结果记在这里，方便排查。",
+                        text = "暂无捕获记录。微信/支付宝收付款通知命中后会在这里留下解析轨迹，方便排查。",
                         fontSize = 12.sp,
                         color = colors.textSecondary,
                         modifier = Modifier.fillMaxWidth().padding(14.dp)
@@ -368,7 +383,7 @@ fun RulesScreen(
                     else -> "未匹配"
                 }
                 Surface(
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape((colors.cardRadiusDp - 4).coerceAtLeast(8).dp),
                     color = colors.card,
                     border = BorderStroke(1.dp, colors.cardBorder)
                 ) {

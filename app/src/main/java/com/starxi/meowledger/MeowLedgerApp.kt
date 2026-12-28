@@ -4,6 +4,7 @@ import android.app.Application
 import com.starxi.meowledger.data.LedgerDatabase
 import com.starxi.meowledger.data.LedgerRepository
 import com.starxi.meowledger.data.UserPreferences
+import com.starxi.meowledger.service.KeepAliveForegroundService
 import com.starxi.meowledger.service.LedgerNotificationHelper
 import com.starxi.meowledger.voice.VoiceFeedbackManager
 import kotlinx.coroutines.CoroutineScope

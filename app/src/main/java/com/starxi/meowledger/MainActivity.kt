@@ -1,40 +1,34 @@
 package com.starxi.meowledger
 
 import android.Manifest
-import android.app.Activity
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
-import android.speech.RecognizerIntent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
-import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.AutoAwesome
-import androidx.compose.material.icons.rounded.Mic
 import androidx.compose.material.icons.rounded.PieChart
-import androidx.compose.material.icons.rounded.ReceiptLong
 import androidx.compose.material.icons.rounded.Tune
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
-import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
-import androidx.compose.material3.Text
+import androidx.compose.material3.Surface
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -45,12 +39,15 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.starxi.meowledger.service.LedgerNotificationHelper
 import com.starxi.meowledger.ui.MainViewModel
+import com.starxi.meowledger.ui.components.DockNavTab
+import com.starxi.meowledger.ui.components.FloatingStarlightDock
+import com.starxi.meowledger.ui.components.StarConfettiOverlay
 import com.starxi.meowledger.ui.components.TransactionEditorSheet
 import com.starxi.meowledger.ui.screens.LedgerScreen
 import com.starxi.meowledger.ui.screens.RulesScreen
@@ -63,8 +60,6 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-private data class NavTab(val label: String, val icon: ImageVector)
-
 class MainActivity : ComponentActivity() {
 
     private val vm: MainViewModel by viewModels()
@@ -74,18 +69,6 @@ class MainActivity : ComponentActivity() {
         ActivityResultContracts.RequestPermission()
     ) {
         vm.refreshPermissions()
-    }
-
-    private val voiceRecognizerLauncher = registerForActivityResult(
-        ActivityResultContracts.StartActivityForResult()
-    ) { result ->
-        if (result.resultCode == Activity.RESULT_OK) {
-            val matches = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)
-            val text = matches?.firstOrNull().orEmpty()
-            if (text.isNotBlank()) {
-                vm.handleVoiceSpokenText(text)
-            }
-        }
     }
 
     private val pickWallpaperLauncher = registerForActivityResult(
@@ -103,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private val pickAudioLauncher = registerForActivityResult(
         ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) vm.importVoicePack(pendingVoiceSlot, uri)
+        if (uri != null) vm.addVoiceAudioClip(pendingVoiceSlot, uri)
     }
 
     private val exportCsvLauncher = registerForActivityResult(
@@ -135,10 +118,9 @@ class MainActivity : ComponentActivity() {
                 MeowLedgerRoot(
                     vm = vm,
                     onRequestPostNotification = { requestNotificationPermissionIfNeeded() },
-                    onStartVoiceEntry = { launchVoiceRecognizer() },
                     onPickWallpaper = { pickWallpaperLauncher.launch(arrayOf("image/*")) },
                     onPickAvatar = { pickAvatarLauncher.launch(arrayOf("image/*")) },
-                    onPickVoiceAudio = { slot ->
+                    onAddVoiceAudio = { slot ->
                         pendingVoiceSlot = slot
                         pickAudioLauncher.launch(arrayOf("audio/*"))
                     },
@@ -183,29 +165,15 @@ class MainActivity : ComponentActivity() {
             vm.postMessage("当前系统版本无需额外申请通知权限")
         }
     }
-
-    private fun launchVoiceRecognizer() {
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            putExtra(RecognizerIntent.EXTRA_LANGUAGE, "zh-CN")
-            putExtra(RecognizerIntent.EXTRA_PROMPT, "说说花销吧，例如：午饭黄焖鸡二十八块五")
-        }
-        runCatching {
-            voiceRecognizerLauncher.launch(intent)
-        }.onFailure {
-            vm.postMessage("当前设备未安装系统语音识别引擎，可直接使用手动速记或输入法语音输入")
-        }
-    }
 }
 
 @Composable
 private fun MeowLedgerRoot(
     vm: MainViewModel,
     onRequestPostNotification: () -> Unit,
-    onStartVoiceEntry: () -> Unit,
     onPickWallpaper: () -> Unit,
     onPickAvatar: () -> Unit,
-    onPickVoiceAudio: (String) -> Unit,
+    onAddVoiceAudio: (String) -> Unit,
     onExportCsv: () -> Unit,
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
@@ -217,11 +185,12 @@ private fun MeowLedgerRoot(
     val logs by vm.captureLogs.collectAsState()
     val yearMonth by vm.selectedYearMonth.collectAsState()
     val permissionHealth by vm.permissionHealth.collectAsState()
+    val availableVoices by vm.availableVoices.collectAsState()
     val sandboxResult by vm.sandboxResult.collectAsState()
     val snackbarMsg by vm.snackbarMessage.collectAsState()
     val showEditor by vm.showEditorSheet.collectAsState()
     val editingTx by vm.editingTransaction.collectAsState()
-    val prefillTx by vm.prefillTransaction.collectAsState()
+    val confettiTrigger by vm.confettiTrigger.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMsg) {
@@ -233,10 +202,10 @@ private fun MeowLedgerRoot(
 
     val tabs = remember {
         listOf(
-            NavTab("明细", Icons.Rounded.ReceiptLong),
-            NavTab("统计", Icons.Rounded.PieChart),
-            NavTab("识别", Icons.Rounded.AutoAwesome),
-            NavTab("设置", Icons.Rounded.Tune)
+            DockNavTab("明细", Icons.AutoMirrored.Rounded.ReceiptLong),
+            DockNavTab("统计", Icons.Rounded.PieChart),
+            DockNavTab("识别", Icons.Rounded.AutoAwesome),
+            DockNavTab("设置", Icons.Rounded.Tune)
         )
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -248,49 +217,45 @@ private fun MeowLedgerRoot(
             snackbarHost = { SnackbarHost(snackbarHostState) },
             floatingActionButton = {
                 if (selectedTab == 0) {
-                    Column(
-                        horizontalAlignment = Alignment.End,
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        shadowElevation = 8.dp,
+                        color = Color.Transparent
                     ) {
-                        SmallFloatingActionButton(
-                            onClick = onStartVoiceEntry,
-                            containerColor = colors.card,
-                            contentColor = colors.primary,
-                            shape = RoundedCornerShape(16.dp)
+                        Box(
+                            modifier = Modifier
+                                .size(56.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(colors.primary, colors.expense)
+                                    )
+                                )
+                                .clickable { vm.openAddSheet() },
+                            contentAlignment = Alignment.Center
                         ) {
-                            Icon(Icons.Rounded.Mic, contentDescription = "语音速记")
-                        }
-                        FloatingActionButton(
-                            onClick = { vm.openAddSheet() },
-                            containerColor = colors.primary,
-                            contentColor = Color.White,
-                            shape = RoundedCornerShape(18.dp)
-                        ) {
-                            Icon(Icons.Rounded.Add, contentDescription = "手动记一笔")
+                            Icon(
+                                imageVector = Icons.Rounded.Add,
+                                contentDescription = "记一笔",
+                                tint = Color.White,
+                                modifier = Modifier.size(28.dp)
+                            )
                         }
                     }
                 }
             },
             bottomBar = {
-                NavigationBar(
-                    containerColor = colors.card.copy(alpha = 0.96f),
-                    tonalElevation = 0.dp
-                ) {
-                    tabs.forEachIndexed { idx, tab ->
-                        NavigationBarItem(
-                            selected = selectedTab == idx,
-                            onClick = { selectedTab = idx },
-                            icon = { Icon(tab.icon, contentDescription = tab.label) },
-                            label = { Text(tab.label, fontSize = 11.sp) }
-                        )
-                    }
-                }
+                FloatingStarlightDock(
+                    tabs = tabs,
+                    selectedIndex = selectedTab,
+                    onSelect = { selectedTab = it }
+                )
             }
         ) { innerPadding ->
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(innerPadding)
+                    .padding(top = innerPadding.calculateTopPadding())
             ) {
                 when (selectedTab) {
                     0 -> LedgerScreen(
@@ -315,6 +280,7 @@ private fun MeowLedgerRoot(
                         onToggleNotification = vm::setAutoNotificationEnabled,
                         onToggleAccessibility = vm::setAutoAccessibilityEnabled,
                         onRunSandbox = vm::runSandboxTest,
+                        onSimulateAutoRecord = vm::simulateAutoNotification,
                         onAddCustomRule = vm::addCustomRule,
                         onDeleteRule = vm::deleteRule,
                         onClearLogs = vm::clearLogs
@@ -322,7 +288,9 @@ private fun MeowLedgerRoot(
                     3 -> SettingsScreen(
                         settings = settings,
                         permissionHealth = permissionHealth,
+                        availableVoices = availableVoices,
                         onRequestPostNotification = onRequestPostNotification,
+                        onToggleKeepAliveForeground = vm::setKeepAliveForegroundEnabled,
                         onSelectEntryMode = vm::setAutoEntryMode,
                         onToggleAnimeMode = vm::setAnimeCompanionMode,
                         onToggleIgnoreTransfer = vm::setIgnoreInternalTransfer,
@@ -333,12 +301,11 @@ private fun MeowLedgerRoot(
                         onClearWallpaper = vm::clearWallpaper,
                         onPickAvatar = onPickAvatar,
                         onClearAvatar = vm::clearCustomAvatar,
-                        onToggleTts = vm::setTtsEnabled,
-                        onChangeTtsPitch = vm::setTtsPitch,
-                        onChangeTtsSpeed = vm::setTtsSpeed,
+                        onUpdateVoiceConfig = vm::updateVoiceConfig,
+                        onRefreshVoices = vm::refreshVoices,
                         onPreviewTts = vm::previewTts,
-                        onPickVoiceAudio = onPickVoiceAudio,
-                        onClearVoiceAudio = vm::clearVoicePack,
+                        onAddVoiceAudio = onAddVoiceAudio,
+                        onRemoveVoiceAudio = vm::removeVoiceAudioClip,
                         onPreviewVoiceAudio = vm::previewAudioFile,
                         onExportCsv = onExportCsv,
                         onExportJson = onExportJson,
@@ -347,14 +314,18 @@ private fun MeowLedgerRoot(
                 }
             }
         }
+
+        // Full-screen star confetti burst when adding a record
+        StarConfettiOverlay(
+            triggerKey = confettiTrigger,
+            palette = listOf(colors.primary, colors.expense, colors.income, Color(0xFF78D5FF))
+        )
     }
 
     if (showEditor) {
         TransactionEditorSheet(
             editingTx = editingTx,
-            prefillTx = prefillTx,
             onDismiss = vm::closeEditorSheet,
-            onRequestVoiceInput = onStartVoiceEntry,
             onSave = vm::saveTransaction,
             onDelete = if (editingTx != null) vm::deleteTransaction else null
         )
