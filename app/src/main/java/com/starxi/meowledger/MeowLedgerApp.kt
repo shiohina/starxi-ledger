@@ -32,6 +32,9 @@ class MeowLedgerApp : Application() {
         repository = LedgerRepository(this, database, preferences, voiceManager)
 
         LedgerNotificationHelper.ensureChannel(this)
+        if (preferences.settings.value.keepAliveForegroundEnabled) {
+            KeepAliveForegroundService.start(this)
+        }
         appScope.launch {
             repository.ensureBuiltInRulesSeeded()
         }

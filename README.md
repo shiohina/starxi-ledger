@@ -3,7 +3,7 @@
 > 由汐守护账本，由 Xi & Lan 一起造出来。
 
 一款纯离线、二次元陪伴风的 Android 自动记账 App。
-包名：`com.starxi.meowledger` · 当前版本：`1.1.0`（versionCode 2） · 技术栈：Kotlin + Jetpack Compose + Room · 最低系统：Android 8.0（minSdk 26），targetSdk 35。
+包名：`com.starxi.meowledger` · 当前版本：`1.3.0`（versionCode 15） · 技术栈：Kotlin + Jetpack Compose + Room · 最低系统：Android 8.0（minSdk 26），targetSdk 35。
 
 默认看板娘是「汐」，默认称呼你为「主人」，内置二次元陪伴语气、账本通知、离线语音播报与角色原声语音包。
 
@@ -15,14 +15,17 @@
 - 自定义壁纸、自定义头像、自定义角色语音包都拷贝到应用私有存储目录（`filesDir/custom_assets` 下）使用，由 `LocalAssetStorage` 管理，不外传。
 - 备份完全由你主动发起：导出为 **JSON 全量备份**（含流水、自定义规则、完整皮肤配置）或 **带 UTF-8 BOM 的 CSV 表格**（Excel 直接双击打开不乱码），导入 JSON 即可恢复。
 
-### 2. 微信 / 支付宝「通知 + 无障碍」双引擎
+### 2. 微信 / 支付宝 / 招行「通知 + 严格白名单无障碍」双引擎
 - **主引擎：通知监听（NotificationListenerService）**
-  - 只处理微信（`com.tencent.mm`）与支付宝（`com.eg.android.AlipayGphone`）的支付类通知。
-  - `PaymentParser` 提取付款金额、收支方向、商户名，自动过滤立减金/优惠券营销推送、普通聊天消息，以及余额宝/零钱通/提现等「内部资金划转」（避免把同一笔钱记两遍）。
-- **补充引擎：无障碍服务（AccessibilityService）**
-  - 在 `accessibility_service_config.xml` 中限定只监听微信与支付宝的包名，不读取其它 App 的界面。
-  - 捕获支付完成页（含「支付成功 / 付款成功」锚点）的金额与商户，补齐未弹通知或通知被清掉的场景。
-- **防重复入账（`DuplicateGuard`）**：双引擎同时触发时，按「渠道 + 收支 + 金额」在默认 15 秒窗口内去重；所有自动捕获都会写入 `capture_logs` 表，未命中或已忽略的条目可在捕获日志里回看原因。
+  - 只处理微信官方支付通知（`微信支付 / 微信收款助手 / 服务通知 / 服务消息`）、支付宝（`com.eg.android.AlipayGphone`），以及可选的招商银行 App / 95555 动账短信兜底，自动忽略普通微信私聊与群聊发言。
+  - `PaymentParser` 提取付款金额、收支方向、商户名，区分硬营销与带红包/立减金的实付扣款，自动过滤余额宝/零钱通/提现等「内部资金划转」；监听重连时仅补抓最近 15 分钟且晚于应用首次启用的活跃通知，绝不倒灌历史旧账。
+- **补充引擎：严格页面白名单无障碍（AccessibilityService）**
+  - 在 `accessibility_service_config.xml` 中限定只接收微信与支付宝包名，并在服务内部按**交易页面类名白名单**（支付收银台/完成页、微信 LiteApp 透明收银台、转账、拆红包、群收款、扫码小程序）才遍历节点树；日常聊天、公众号网页、朋友圈、历史账单列表直接跳过，零节点遍历、省电防查杀。
+  - 支持微信新版透明收银台（含读屏金额如 `8点0 0元` 与指纹验证精简态）退出补录、拆红包与待你收款确认入账、本人发起微信群收款（`PaylistAAUI`）累计已收水位线增量同步，以及拦截聚合码输金额页敲数字误记。
+- **并发互斥去重与全额退款自动冲销**：
+  - `LedgerRepository` 使用协程 `Mutex` 串行落库，同渠道默认 60 秒窗口去重、招行与微信/支付宝 ±90 秒跨通道合并去重；
+  - 收到微信/支付宝/招行全额退款到账通知时，自动匹配并抵消删除最近 30 天内的对应原支出（找不到原账或部分退款时回退记为「退款」收入）。
+- **静默日志与可切换诊断模式**：捕获日志默认仅记录「已记账 / 退款冲销 / 已去重」，识别页提供默认关闭的「捕获诊断模式」开关按需排障。
 - **记录来源（`RecordSource`）**：仅保留 `AUTO_NOTIFICATION`（通知自动）、`AUTO_ACCESSIBILITY`（支付页自动）、`MANUAL`（手动录入）、`IMPORTED`（备份导入）四种。
 
 ### 3. 方案 B：静默入账 + 一键撤销（默认）
@@ -65,12 +68,10 @@
   - `budgetAlertAudioPaths` / `incomeAudioPaths` / `expenseAudioPaths` 均为列表，可从本机导入多条 `.mp3` / `.wav` 音频。
   - 触发播报时按场景优先级挑对应语音池，在池内**随机轮播**有效音频，并按 `voice.volume` 播放；若预算预警池文件失效会回退到收入/支出池，都没有且开启 `ttsEnabled` 才走 TTS。
 
-### 6. 真保活底层
-- **通知监听自动重绑**：`AutoLedgerNotificationListener` 覆盖 `onListenerDisconnected()`，掉线时自动调用 `requestRebind(...)` 请求系统重新绑定。
-- **可选常驻前台守护（`KeepAliveForegroundService`，默认关闭 `keepAliveForegroundEnabled = false`）**：
-  - 开启后发一条 `IMPORTANCE_MIN` 无声音、无震动的低打扰常驻通知：「星汐账本正在后台守护自动记账」，点击直达 `MainActivity`。
-  - 返回 `START_STICKY`，由系统尽量拉起；App 进程重建（如打开主界面）且开关为开启状态时自动恢复守护。
-  - 使用 `specialUse` 前台服务类型，声明 `FOREGROUND_SERVICE`、`FOREGROUND_SERVICE_SPECIAL_USE` 权限及 `PROPERTY_SPECIAL_USE_FGS_SUBTYPE`（值为 `local_auto_ledger_keep_alive`），不引入任何联网权限。
+### 6. 真保活与防无障碍掉线底层
+- **首次启动权限引导与实时服务心跳看板**：逐项检测通知使用权、无障碍、电池白名单，并提供国产机自启动管理一键跳转。
+- **通知监听自动重绑 + 开机恢复**：`AutoLedgerNotificationListener` 断连自动 `requestRebind(...)`，`BootKeepAliveReceiver` 在开机或覆盖升级后恢复本地守护。
+- **默认开启静默前台守护（`KeepAliveForegroundService`）**：发送 `IMPORTANCE_MIN` 无声无震动低打扰常驻通知（随时可关），使用 `specialUse` 前台服务类型且零联网权限；无障碍服务采用后台单线程执行与页面白名单减负，被系统关闭时通过通知栏一键跳转重开。
 
 ## 本机构建与测试
 

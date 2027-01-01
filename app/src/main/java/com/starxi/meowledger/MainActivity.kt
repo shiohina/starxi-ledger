@@ -47,6 +47,7 @@ import com.starxi.meowledger.service.LedgerNotificationHelper
 import com.starxi.meowledger.ui.MainViewModel
 import com.starxi.meowledger.ui.components.DockNavTab
 import com.starxi.meowledger.ui.components.FloatingStarlightDock
+import com.starxi.meowledger.ui.components.PermissionGuideOverlay
 import com.starxi.meowledger.ui.components.StarConfettiOverlay
 import com.starxi.meowledger.ui.components.TransactionEditorSheet
 import com.starxi.meowledger.ui.screens.LedgerScreen
@@ -185,12 +186,14 @@ private fun MeowLedgerRoot(
     val logs by vm.captureLogs.collectAsState()
     val yearMonth by vm.selectedYearMonth.collectAsState()
     val permissionHealth by vm.permissionHealth.collectAsState()
+    val serviceRuntimeStatus by vm.serviceRuntimeStatus.collectAsState()
     val availableVoices by vm.availableVoices.collectAsState()
     val sandboxResult by vm.sandboxResult.collectAsState()
     val snackbarMsg by vm.snackbarMessage.collectAsState()
     val showEditor by vm.showEditorSheet.collectAsState()
     val editingTx by vm.editingTransaction.collectAsState()
     val confettiTrigger by vm.confettiTrigger.collectAsState()
+    val showPermissionGuide by vm.showPermissionGuide.collectAsState()
 
     val snackbarHostState = remember { SnackbarHostState() }
     LaunchedEffect(snackbarMsg) {
@@ -209,6 +212,7 @@ private fun MeowLedgerRoot(
         )
     }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
+    var rulesSubTab by rememberSaveable { mutableIntStateOf(0) }
 
     WallpaperBackdrop(skin = settings.skin) {
         Scaffold(
@@ -262,9 +266,16 @@ private fun MeowLedgerRoot(
                         yearMonth = yearMonth,
                         transactions = transactions,
                         settings = settings,
+                        permissionHealth = permissionHealth,
+                        logs = logs,
                         onShiftMonth = vm::shiftMonth,
                         onEditTransaction = vm::openEditSheet,
-                        onUpdateBudget = vm::setMonthlyBudgetYuan
+                        onUpdateBudget = vm::setMonthlyBudgetYuan,
+                        onOpenPermissionGuide = vm::openPermissionGuide,
+                        onOpenCaptureLogs = {
+                            rulesSubTab = 0
+                            selectedTab = 2
+                        }
                     )
                     1 -> StatsScreen(
                         yearMonth = yearMonth,
@@ -274,21 +285,29 @@ private fun MeowLedgerRoot(
                     2 -> RulesScreen(
                         settings = settings,
                         permissionHealth = permissionHealth,
+                        serviceRuntimeStatus = serviceRuntimeStatus,
                         rules = rules,
                         logs = logs,
                         sandboxResult = sandboxResult,
+                        selectedSubTab = rulesSubTab,
+                        onSelectSubTab = { rulesSubTab = it },
+                        onOpenPermissionGuide = vm::openPermissionGuide,
                         onToggleNotification = vm::setAutoNotificationEnabled,
                         onToggleAccessibility = vm::setAutoAccessibilityEnabled,
+                        onToggleCmbFallback = vm::setAutoCmbFallbackEnabled,
+                        onToggleDiagnosticLog = vm::setDiagnosticLogEnabled,
                         onRunSandbox = vm::runSandboxTest,
                         onSimulateAutoRecord = vm::simulateAutoNotification,
                         onAddCustomRule = vm::addCustomRule,
                         onDeleteRule = vm::deleteRule,
-                        onClearLogs = vm::clearLogs
+                        onClearLogs = vm::clearLogs,
+                        onPostMessage = vm::postMessage
                     )
                     3 -> SettingsScreen(
                         settings = settings,
                         permissionHealth = permissionHealth,
                         availableVoices = availableVoices,
+                        onOpenPermissionGuide = vm::openPermissionGuide,
                         onRequestPostNotification = onRequestPostNotification,
                         onToggleKeepAliveForeground = vm::setKeepAliveForegroundEnabled,
                         onSelectEntryMode = vm::setAutoEntryMode,
@@ -320,6 +339,16 @@ private fun MeowLedgerRoot(
             triggerKey = confettiTrigger,
             palette = listOf(colors.primary, colors.expense, colors.income, Color(0xFF78D5FF))
         )
+
+        if (showPermissionGuide) {
+            PermissionGuideOverlay(
+                settings = settings,
+                permissionHealth = permissionHealth,
+                onRequestPostNotification = onRequestPostNotification,
+                onToggleKeepAliveForeground = vm::setKeepAliveForegroundEnabled,
+                onCompleteGuide = vm::completePermissionGuide
+            )
+        }
     }
 
     if (showEditor) {

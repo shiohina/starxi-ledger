@@ -6,18 +6,23 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
+import org.json.JSONObject
 
 data class LedgerSettings(
     val autoNotificationEnabled: Boolean = true,
     val autoAccessibilityEnabled: Boolean = true,
+    val autoCmbFallbackEnabled: Boolean = true,
     val autoEntryMode: AutoEntryMode = AutoEntryMode.SILENT_NOTIFY,
     val animeCompanionMode: Boolean = true,
     val monthlyBudgetCents: Long = 200_000L,
     val ignoreZeroAmount: Boolean = true,
     val ignoreInternalTransfer: Boolean = true,
-    val dedupWindowSeconds: Int = 15,
+    val dedupWindowSeconds: Int = 60,
+    val firstEnabledAtMillis: Long = 0L,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
-    val keepAliveForegroundEnabled: Boolean = false,
+    val keepAliveForegroundEnabled: Boolean = true,
+    val permissionGuideCompleted: Boolean = false,
+    val diagnosticLogEnabled: Boolean = false,
     val skin: CustomSkinConfig = CustomSkinConfig(),
     val voice: VoiceConfig = VoiceConfig()
 )
@@ -97,17 +102,29 @@ class UserPreferences(context: Context) {
                 .apply()
         }
 
+        val firstEnabledAt = prefs.getLong(KEY_FIRST_ENABLED_AT, 0L).let { existing ->
+            if (existing > 0L) existing else {
+                val now = System.currentTimeMillis()
+                prefs.edit().putLong(KEY_FIRST_ENABLED_AT, now).apply()
+                now
+            }
+        }
+
         return LedgerSettings(
             autoNotificationEnabled = prefs.getBoolean(KEY_AUTO_NOTIF, true),
             autoAccessibilityEnabled = prefs.getBoolean(KEY_AUTO_ACCESS, true),
+            autoCmbFallbackEnabled = prefs.getBoolean(KEY_AUTO_CMB, true),
             autoEntryMode = entryMode,
             animeCompanionMode = prefs.getBoolean(KEY_ANIME_MODE, true),
             monthlyBudgetCents = prefs.getLong(KEY_MONTHLY_BUDGET, 200_000L),
             ignoreZeroAmount = prefs.getBoolean(KEY_IGNORE_ZERO, true),
             ignoreInternalTransfer = prefs.getBoolean(KEY_IGNORE_INTERNAL, true),
-            dedupWindowSeconds = prefs.getInt(KEY_DEDUP_SEC, 15),
+            dedupWindowSeconds = prefs.getInt(KEY_DEDUP_SEC, 60).coerceAtLeast(45),
+            firstEnabledAtMillis = firstEnabledAt,
             themeMode = themeMode,
-            keepAliveForegroundEnabled = prefs.getBoolean(KEY_KEEP_ALIVE_FGS, false),
+            keepAliveForegroundEnabled = prefs.getBoolean(KEY_KEEP_ALIVE_FGS, true),
+            permissionGuideCompleted = prefs.getBoolean(KEY_PERMISSION_GUIDE_DONE, false),
+            diagnosticLogEnabled = prefs.getBoolean(KEY_DIAG_LOG_ENABLED, false),
             skin = skin,
             voice = voice
         )
@@ -146,10 +163,33 @@ class UserPreferences(context: Context) {
         _settings.value = next
     }
 
+    fun getGroupCollectionRecordedCents(collectionKey: String): Long {
+        val raw = prefs.getString(KEY_AA_RECORDED_MAP, null) ?: return 0L
+        return runCatching {
+            JSONObject(raw).optLong(collectionKey, 0L).coerceAtLeast(0L)
+        }.getOrDefault(0L)
+    }
+
+    fun saveGroupCollectionRecordedCents(collectionKey: String, recordedCents: Long) {
+        val obj = runCatching {
+            JSONObject(prefs.getString(KEY_AA_RECORDED_MAP, "{}") ?: "{}")
+        }.getOrDefault(JSONObject())
+        obj.put(collectionKey, recordedCents.coerceAtLeast(0L))
+        // Keep map bounded to latest 40 collections
+        val keys = obj.keys().asSequence().toList()
+        if (keys.size > 40) {
+            for (oldKey in keys.take(keys.size - 40)) {
+                obj.remove(oldKey)
+            }
+        }
+        prefs.edit().putString(KEY_AA_RECORDED_MAP, obj.toString()).apply()
+    }
+
     private fun save(s: LedgerSettings) {
         prefs.edit()
             .putBoolean(KEY_AUTO_NOTIF, s.autoNotificationEnabled)
             .putBoolean(KEY_AUTO_ACCESS, s.autoAccessibilityEnabled)
+            .putBoolean(KEY_AUTO_CMB, s.autoCmbFallbackEnabled)
             .putString(KEY_ENTRY_MODE, s.autoEntryMode.name)
             .putBoolean(KEY_ANIME_MODE, s.animeCompanionMode)
             .putLong(KEY_MONTHLY_BUDGET, s.monthlyBudgetCents)
@@ -158,6 +198,8 @@ class UserPreferences(context: Context) {
             .putInt(KEY_DEDUP_SEC, s.dedupWindowSeconds)
             .putString(KEY_THEME_MODE, s.themeMode.name)
             .putBoolean(KEY_KEEP_ALIVE_FGS, s.keepAliveForegroundEnabled)
+            .putBoolean(KEY_PERMISSION_GUIDE_DONE, s.permissionGuideCompleted)
+            .putBoolean(KEY_DIAG_LOG_ENABLED, s.diagnosticLogEnabled)
             .putString(KEY_SKIN_PRESET, s.skin.presetId)
             .putBoolean(KEY_SKIN_CUSTOM_COLORS, s.skin.useCustomColors)
             .putLong(KEY_SKIN_PRIMARY, s.skin.customPrimaryHex)
@@ -201,14 +243,19 @@ class UserPreferences(context: Context) {
     companion object {
         private const val KEY_AUTO_NOTIF = "auto_notif"
         private const val KEY_AUTO_ACCESS = "auto_access"
+        private const val KEY_AUTO_CMB = "auto_cmb"
         private const val KEY_ENTRY_MODE = "entry_mode"
         private const val KEY_ANIME_MODE = "anime_mode"
         private const val KEY_MONTHLY_BUDGET = "monthly_budget_cents"
         private const val KEY_IGNORE_ZERO = "ignore_zero"
         private const val KEY_IGNORE_INTERNAL = "ignore_internal"
         private const val KEY_DEDUP_SEC = "dedup_sec"
+        private const val KEY_FIRST_ENABLED_AT = "first_enabled_at"
+        private const val KEY_AA_RECORDED_MAP = "aa_recorded_map"
         private const val KEY_THEME_MODE = "theme_mode"
         private const val KEY_KEEP_ALIVE_FGS = "keep_alive_fgs"
+        private const val KEY_PERMISSION_GUIDE_DONE = "permission_guide_done"
+        private const val KEY_DIAG_LOG_ENABLED = "diag_log_enabled"
 
         private const val KEY_SKIN_PRESET = "skin_preset"
         private const val KEY_SKIN_CUSTOM_COLORS = "skin_custom_colors"

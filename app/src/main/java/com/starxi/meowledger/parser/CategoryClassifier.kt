@@ -72,6 +72,9 @@ object CategoryClassifier {
         // 宠物
         rule("宠物", "宠物"), rule("猫粮", "宠物"), rule("猫砂", "宠物"),
         rule("狗粮", "宠物"),
+        // 转账与红包支出
+        rule("转账", "转账"),
+        rule("发红包", "转账"),
         // 收入规则
         rule("工资", "工资", TransactionType.INCOME),
         rule("薪资", "工资", TransactionType.INCOME),
@@ -119,6 +122,12 @@ object CategoryClassifier {
             if (kw.isNotEmpty() && haystack.contains(kw)) {
                 return r.category
             }
+        }
+        if (type == TransactionType.EXPENSE && (haystack.contains("转账") || haystack.contains("红包"))) {
+            return "转账"
+        }
+        if (type == TransactionType.INCOME && haystack.contains("红包")) {
+            return "红包"
         }
         return if (type == TransactionType.INCOME) "收款" else "其他"
     }

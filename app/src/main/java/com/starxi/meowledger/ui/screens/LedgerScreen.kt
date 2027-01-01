@@ -51,13 +51,17 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.starxi.meowledger.R
+import com.starxi.meowledger.data.CaptureLogEntity
 import com.starxi.meowledger.data.LedgerSettings
 import com.starxi.meowledger.data.MoneyFormat
 import com.starxi.meowledger.data.PaymentChannel
 import com.starxi.meowledger.data.RecordSource
 import com.starxi.meowledger.data.TransactionEntity
 import com.starxi.meowledger.data.TransactionType
+import com.starxi.meowledger.service.PermissionHealth
+import com.starxi.meowledger.ui.components.CaptureLogQuickStrip
 import com.starxi.meowledger.ui.components.CategoryVisuals
+import com.starxi.meowledger.ui.components.MissingPermissionBanner
 import com.starxi.meowledger.ui.components.XiHeroStageCard
 import com.starxi.meowledger.ui.theme.FourPointStar
 import com.starxi.meowledger.ui.theme.LocalStarXiColors
@@ -79,9 +83,13 @@ fun LedgerScreen(
     yearMonth: Pair<Int, Int>,
     transactions: List<TransactionEntity>,
     settings: LedgerSettings,
+    permissionHealth: PermissionHealth,
+    logs: List<CaptureLogEntity>,
     onShiftMonth: (Int) -> Unit,
     onEditTransaction: (TransactionEntity) -> Unit,
-    onUpdateBudget: (String) -> Unit
+    onUpdateBudget: (String) -> Unit,
+    onOpenPermissionGuide: () -> Unit,
+    onOpenCaptureLogs: () -> Unit
 ) {
     val colors = LocalStarXiColors.current
     var searchQuery by remember { mutableStateOf("") }
@@ -132,6 +140,13 @@ fun LedgerScreen(
         contentPadding = PaddingValues(start = 15.dp, end = 15.dp, top = 8.dp, bottom = 118.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp)
     ) {
+        item(key = "perm_banner") {
+            MissingPermissionBanner(
+                permissionHealth = permissionHealth,
+                onOpenGuide = onOpenPermissionGuide
+            )
+        }
+
         item(key = "hero_stage") {
             XiHeroStageCard(
                 yearMonth = yearMonth,
@@ -143,6 +158,14 @@ fun LedgerScreen(
                 animeCompanionMode = settings.animeCompanionMode,
                 onShiftMonth = onShiftMonth,
                 onClickBudget = { showBudgetDialog = true }
+            )
+        }
+
+        item(key = "capture_log_strip") {
+            CaptureLogQuickStrip(
+                logCount = logs.size,
+                latestLog = logs.firstOrNull(),
+                onOpenLogs = onOpenCaptureLogs
             )
         }
 
@@ -406,6 +429,7 @@ private fun ChannelTag(channel: String) {
     val (label, tint) = when (channel) {
         PaymentChannel.WECHAT -> "微信" to colors.wechat
         PaymentChannel.ALIPAY -> "支付宝" to colors.alipay
+        PaymentChannel.CMB -> "招行" to colors.expense
         else -> "手动" to colors.primary
     }
     Box(

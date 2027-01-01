@@ -20,6 +20,8 @@ import com.starxi.meowledger.parser.ParseOutcome
 import com.starxi.meowledger.service.KeepAliveForegroundService
 import com.starxi.meowledger.service.PermissionChecker
 import com.starxi.meowledger.service.PermissionHealth
+import com.starxi.meowledger.service.ServiceRuntimeSnapshot
+import com.starxi.meowledger.service.ServiceStatusTracker
 import com.starxi.meowledger.voice.VoiceFeedbackManager
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -66,6 +68,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _permissionHealth = MutableStateFlow(PermissionChecker.inspect(app))
     val permissionHealth: StateFlow<PermissionHealth> = _permissionHealth.asStateFlow()
 
+    val serviceRuntimeStatus: StateFlow<ServiceRuntimeSnapshot> = ServiceStatusTracker.status
+
     private val _availableVoices = MutableStateFlow<List<VoiceFeedbackManager.VoiceOption>>(emptyList())
     val availableVoices: StateFlow<List<VoiceFeedbackManager.VoiceOption>> = _availableVoices.asStateFlow()
 
@@ -84,6 +88,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _confettiTrigger = MutableStateFlow(0)
     val confettiTrigger: StateFlow<Int> = _confettiTrigger.asStateFlow()
 
+    private val _showPermissionGuide = MutableStateFlow(!prefs.settings.value.permissionGuideCompleted)
+    val showPermissionGuide: StateFlow<Boolean> = _showPermissionGuide.asStateFlow()
+
     init {
         refreshVoices()
         if (prefs.settings.value.keepAliveForegroundEnabled) {
@@ -93,6 +100,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     fun refreshPermissions() {
         _permissionHealth.value = PermissionChecker.inspect(app)
+    }
+
+    fun openPermissionGuide() {
+        refreshPermissions()
+        _showPermissionGuide.value = true
+    }
+
+    fun completePermissionGuide() {
+        prefs.update { it.copy(permissionGuideCompleted = true) }
+        _showPermissionGuide.value = false
     }
 
     fun refreshVoices() {
@@ -225,6 +242,8 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     // Settings & Keep-Alive
     fun setAutoNotificationEnabled(enabled: Boolean) = prefs.update { it.copy(autoNotificationEnabled = enabled) }
     fun setAutoAccessibilityEnabled(enabled: Boolean) = prefs.update { it.copy(autoAccessibilityEnabled = enabled) }
+    fun setAutoCmbFallbackEnabled(enabled: Boolean) = prefs.update { it.copy(autoCmbFallbackEnabled = enabled) }
+    fun setDiagnosticLogEnabled(enabled: Boolean) = prefs.update { it.copy(diagnosticLogEnabled = enabled) }
     fun setAutoEntryMode(mode: AutoEntryMode) = prefs.update { it.copy(autoEntryMode = mode) }
     fun setAnimeCompanionMode(enabled: Boolean) = prefs.update { it.copy(animeCompanionMode = enabled) }
     fun setIgnoreInternalTransfer(enabled: Boolean) = prefs.update { it.copy(ignoreInternalTransfer = enabled) }

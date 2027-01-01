@@ -14,11 +14,13 @@ object TransactionType {
 object PaymentChannel {
     const val WECHAT = "WECHAT"
     const val ALIPAY = "ALIPAY"
+    const val CMB = "CMB"
     const val MANUAL = "MANUAL"
 
     fun label(channel: String): String = when (channel) {
         WECHAT -> "微信支付"
         ALIPAY -> "支付宝"
+        CMB -> "招商银行"
         else -> "手动记账"
     }
 }

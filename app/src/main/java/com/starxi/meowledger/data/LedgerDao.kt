@@ -37,6 +37,41 @@ interface TransactionDao {
     ): List<TransactionEntity>
 
     @Query(
+        "SELECT * FROM transactions WHERE channel = :channel AND type = :type AND amountCents = :amountCents " +
+            "AND timestampMillis >= :startMillis AND timestampMillis <= :endMillis ORDER BY timestampMillis DESC LIMIT 10"
+    )
+    suspend fun findMatchesInWindow(
+        channel: String,
+        type: String,
+        amountCents: Long,
+        startMillis: Long,
+        endMillis: Long
+    ): List<TransactionEntity>
+
+    @Query(
+        "SELECT * FROM transactions WHERE type = :type AND amountCents = :amountCents " +
+            "AND timestampMillis >= :startMillis AND timestampMillis <= :endMillis " +
+            "ORDER BY timestampMillis DESC LIMIT 5"
+    )
+    suspend fun findCrossChannelMatchesInWindow(
+        type: String,
+        amountCents: Long,
+        startMillis: Long,
+        endMillis: Long
+    ): List<TransactionEntity>
+
+    @Query(
+        "SELECT * FROM transactions WHERE type = 'EXPENSE' AND amountCents = :amountCents " +
+            "AND timestampMillis >= :startMillis AND timestampMillis <= :endMillis " +
+            "ORDER BY timestampMillis DESC LIMIT 20"
+    )
+    suspend fun findRecentExpensesByAmount(
+        amountCents: Long,
+        startMillis: Long,
+        endMillis: Long
+    ): List<TransactionEntity>
+
+    @Query(
         "SELECT COALESCE(SUM(amountCents), 0) FROM transactions " +
             "WHERE type = 'EXPENSE' AND timestampMillis >= :startMillis AND timestampMillis < :endMillis"
     )

@@ -85,6 +85,7 @@ fun SettingsScreen(
     settings: LedgerSettings,
     permissionHealth: PermissionHealth,
     availableVoices: List<VoiceFeedbackManager.VoiceOption>,
+    onOpenPermissionGuide: () -> Unit,
     onRequestPostNotification: () -> Unit,
     onToggleKeepAliveForeground: (Boolean) -> Unit,
     onSelectEntryMode: (AutoEntryMode) -> Unit,
@@ -142,6 +143,13 @@ fun SettingsScreen(
         // 1. Clean Background Keep-Alive & Permissions (No lecturing copy)
         item(key = "keep_alive") {
             SectionCard(title = "后台保活与权限") {
+                OutlinedButton(
+                    onClick = onOpenPermissionGuide,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp)
+                ) {
+                    Text("✦ 打开逐项权限配置向导", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                }
                 PermissionRow(
                     title = "通知栏读取权限",
                     desc = "自动识别微信与支付宝收付款通知",
@@ -171,6 +179,12 @@ fun SettingsScreen(
                     desc = "可选：仅在微信/支付宝支付完成页补充识别",
                     granted = permissionHealth.accessibilityGranted,
                     onClick = { PermissionChecker.openAccessibilitySettings(context) }
+                )
+                PermissionRow(
+                    title = "自启动与后台加锁（防无障碍自动关）",
+                    desc = "允许后台自启动并在多任务页锁定本应用，减少系统强杀",
+                    granted = false,
+                    onClick = { PermissionChecker.openAutoStartSettings(context) }
                 )
                 if (settings.autoEntryMode == AutoEntryMode.FLOATING_CONFIRM) {
                     PermissionRow(
