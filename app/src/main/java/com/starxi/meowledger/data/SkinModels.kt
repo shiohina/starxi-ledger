@@ -86,15 +86,15 @@ data class CustomSkinConfig(
     val customLightBgHex: Long = SkinPreset.STARLIGHT_XI.lightBgHex,
     val customDarkBgHex: Long = SkinPreset.STARLIGHT_XI.darkBgHex,
     val wallpaperPath: String = "",
-    val wallpaperAlpha: Float = 0.22f,
+    val wallpaperAlpha: Float = 0.72f,
     val customAvatarPath: String = "",
     val companionName: String = "汐",
     val userTitle: String = "主人",
-    val cardAlpha: Float = 0.88f,
+    val cardAlpha: Float = 0.72f,
     val cornerRadiusDp: Int = 22,
     val fontScale: Float = 1.0f,
     val stardustEnabled: Boolean = true,
-    val wallpaperBlurDp: Float = 4f
+    val wallpaperBlurDp: Float = 0f
 ) {
     val activePreset: SkinPreset get() = SkinPreset.fromId(presetId)
     val effectivePrimaryHex: Long get() = if (useCustomColors) customPrimaryHex else activePreset.primaryHex

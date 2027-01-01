@@ -88,7 +88,7 @@ fun StarXiTheme(
     val expense = Color(skin.effectiveExpenseHex)
     val income = Color(skin.effectiveIncomeHex)
     val bg = Color(if (isDark) skin.effectiveDarkBgHex else skin.effectiveLightBgHex)
-    val cardAlpha = skin.cardAlpha.coerceIn(0.45f, 1.0f)
+    val cardAlpha = skin.cardAlpha.coerceIn(0.20f, 1.0f)
     val radius = skin.cornerRadiusDp.coerceIn(8, 28)
 
     val xiColors = if (isDark) {
@@ -207,9 +207,10 @@ fun WallpaperBackdrop(
             .fillMaxSize()
             .background(colors.background)
     ) {
-        // Optional user wallpaper with alpha & Android 12+ real Gaussian blur
+        // Optional user wallpaper with direct visibility & optional Android 12+ Gaussian blur
         if (wallpaperBitmap != null) {
-            val blurDp = skin.wallpaperBlurDp.coerceIn(0f, 18f)
+            val blurDp = skin.wallpaperBlurDp.coerceIn(0f, 16f)
+            val wallpaperAlpha = skin.wallpaperAlpha.coerceIn(0.15f, 1.0f)
             val imgMod = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && blurDp > 0.5f) {
                 Modifier.fillMaxSize().blur(blurDp.dp)
             } else {
@@ -219,43 +220,34 @@ fun WallpaperBackdrop(
                 bitmap = wallpaperBitmap,
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
-                alpha = skin.wallpaperAlpha.coerceIn(0.06f, 0.65f),
+                alpha = wallpaperAlpha,
                 modifier = imgMod
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(
-                        colors.background.copy(
-                            alpha = (1f - skin.wallpaperAlpha.coerceIn(0.06f, 0.65f)) * 0.42f
-                        )
+        } else {
+            // Anime starlight aurora wash (only when using solid theme background so custom wallpapers stay crisp)
+            Canvas(modifier = Modifier.fillMaxSize()) {
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(colors.primary.copy(alpha = if (colors.isDark) 0.24f else 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.88f, size.height * 0.08f),
+                        radius = size.width * 0.65f
                     )
-            )
-        }
-
-        // Anime starlight aurora wash
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(colors.primary.copy(alpha = if (colors.isDark) 0.24f else 0.16f), Color.Transparent),
-                    center = Offset(size.width * 0.88f, size.height * 0.08f),
-                    radius = size.width * 0.65f
                 )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(colors.expense.copy(alpha = if (colors.isDark) 0.16f else 0.10f), Color.Transparent),
-                    center = Offset(size.width * 0.10f, size.height * 0.24f),
-                    radius = size.width * 0.55f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(colors.expense.copy(alpha = if (colors.isDark) 0.16f else 0.10f), Color.Transparent),
+                        center = Offset(size.width * 0.10f, size.height * 0.24f),
+                        radius = size.width * 0.55f
+                    )
                 )
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    colors = listOf(colors.income.copy(alpha = if (colors.isDark) 0.14f else 0.09f), Color.Transparent),
-                    center = Offset(size.width * 0.78f, size.height * 0.88f),
-                    radius = size.width * 0.55f
+                drawCircle(
+                    brush = Brush.radialGradient(
+                        colors = listOf(colors.income.copy(alpha = if (colors.isDark) 0.14f else 0.09f), Color.Transparent),
+                        center = Offset(size.width * 0.78f, size.height * 0.88f),
+                        radius = size.width * 0.55f
+                    )
                 )
-            )
+            }
         }
 
         // Floating four-point stardust particles

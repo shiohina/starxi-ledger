@@ -101,10 +101,12 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
             }
         }
 
-        // 只在窗口切换时记录 Activity/窗口类名：内容变化事件的 className 常是 TextView/View 子节点
+        // 只在窗口切换时记录 Activity/窗口类名：忽略短暂的 Dialog/PopupWindow/Toast，避免覆盖底下的支付页类名
         if (event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {
             val cls = event.className?.toString()?.trim().orEmpty()
-            if (cls.isNotEmpty()) lastClassNameByPkg[pkg] = cls
+            if (cls.isNotEmpty() && (!isTransientWidgetClass(cls) || lastClassNameByPkg[pkg].isNullOrBlank())) {
+                lastClassNameByPkg[pkg] = cls
+            }
         }
 
         val currentCls = lastClassNameByPkg[pkg].orEmpty()
@@ -251,7 +253,11 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
         if (System.currentTimeMillis() - lastCancelClickAt < CANCEL_COOLDOWN_MS) return
         val prev = pendingDraft
         val mergedAuth = draft.sawAuthStep || (prev != null && prev.amountCents == draft.amountCents && prev.sawAuthStep)
-        pendingDraft = draft.copy(sawAuthStep = mergedAuth)
+        val mergedSubmitting = draft.isAuthSubmitting || (prev != null && prev.amountCents == draft.amountCents && prev.isAuthSubmitting)
+        pendingDraft = draft.copy(sawAuthStep = mergedAuth, isAuthSubmitting = mergedSubmitting)
+        if (mergedSubmitting) {
+            pendingUserConfirmed = true
+        }
         ServiceStatusTracker.setPendingCashierSummary(
             "待确认：${draft.merchant} ${MoneyFormat.formatYuanSymbol(draft.amountCents)}"
         )
@@ -344,12 +350,13 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
             clearPendingDraft()
             return
         }
-        val confirmed = pendingUserConfirmed || draft.sawAuthStep
+        // 严禁仅因初始密码页出现过「使用密码/请输入支付密码」就自动补录，必须经过真实确认/生物识别/精简提交态
+        val confirmed = pendingUserConfirmed || draft.isAuthSubmitting
         clearPendingDraft()
         if (!confirmed) return
 
-        // Avoid committing if the user just went to home launcher without confirming
-        if (activeLower.contains("launcher") && !draft.sawAuthStep) return
+        // Avoid committing if the user just went to home launcher without active submitting confirmation
+        if (activeLower.contains("launcher") && !draft.isAuthSubmitting) return
 
         // Delay briefly so official WeChat/CMB notification (if any) wins first; Mutex + dedup avoids double entry
         mainHandler.postDelayed({
@@ -360,13 +367,6 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
                 }
             }
         }, CASHIER_COMMIT_GRACE_MS)
-    }
-
-    private fun isWhitelistedPaymentClass(className: String): Boolean {
-        if (className.isBlank()) return false
-        val cls = className.lowercase()
-        if (BLOCKED_CLASS_HINTS.any { cls.contains(it) }) return false
-        return CLASS_NAME_HINTS.any { cls.contains(it) } || cls.contains("appbrand")
     }
 
     private fun hasPaymentFeature(className: String, lines: List<String>): Boolean {
@@ -480,7 +480,7 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
         private const val CASHIER_COMMIT_GRACE_MS = 1_500L
         private const val CASHIER_DRAFT_TTL_MS = 25_000L
         private const val CANCEL_COOLDOWN_MS = 4_000L
-        private const val SAME_SCREEN_DEDUP_MS = 180_000L
+        private const val SAME_SCREEN_DEDUP_MS = 45_000L
 
         private val BLOCKED_CLASS_HINTS = listOf(
             "launcherui", "chattingui", "walletorderlist", "billlist", "orderlist",
@@ -493,8 +493,27 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
 
         private val CLASS_NAME_HINTS = listOf(
             "wallet", "pay", "remittance", "cashier", "order", "result", "luckymoney",
-            "wxaliteapp", "liteapp", "paylistaa", "aaui"
+            "wxaliteapp", "liteapp", "paylistaa", "aaui",
+            "uipagefragmentactivity", "kinda", "offline", "collect",
+            "msp", "flybird", "onsite", "nebula"
         )
+        private val TRANSIENT_WIDGET_CLASS_HINTS = listOf(
+            ".dialog", "alertdialog", "popupwindow", "toast", "bottomsheet",
+            "framelayout", "linearlayout", "relativelayout", "viewgroup", "progressbar"
+        )
+
+        internal fun isWhitelistedPaymentClass(className: String): Boolean {
+            if (className.isBlank()) return false
+            val cls = className.lowercase()
+            if (BLOCKED_CLASS_HINTS.any { cls.contains(it) }) return false
+            return CLASS_NAME_HINTS.any { cls.contains(it) } || cls.contains("appbrand")
+        }
+
+        internal fun isTransientWidgetClass(className: String): Boolean {
+            if (className.isBlank()) return false
+            val cls = className.lowercase()
+            return TRANSIENT_WIDGET_CLASS_HINTS.any { cls.contains(it) }
+        }
         private val TEXT_HINTS = listOf(
             "支付", "付款", "收款", "转账", "红包", "已存入", "¥", "￥", "元", "完成"
         )
@@ -503,7 +522,7 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
             "确认收款", "收款", "转账"
         )
         private val IN_APP_AUTH_HINTS = listOf(
-            "请验证指纹", "验证指纹", "指纹验证", "验证面容", "面容验证", "请输入支付密码", "正在支付", "支付中"
+            "请验证指纹", "验证指纹", "指纹验证", "验证面容", "面容验证", "正在支付", "支付中"
         )
         private val CANCEL_BUTTON_HINTS = listOf(
             "取消", "放弃", "关闭", "暂不支付", "放弃付款", "退还", "立即退还"

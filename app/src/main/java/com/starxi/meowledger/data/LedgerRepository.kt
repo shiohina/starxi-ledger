@@ -35,7 +35,7 @@ class LedgerRepository(
     private val ioScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val diagLogLock = Any()
     private val recentDiagScreenLogs = LinkedHashMap<String, Long>()
-    private val recentRefundOffsets = LinkedHashMap<Long, Long>()
+    private val recentRefundOffsets = LinkedHashMap<String, Long>()
 
     val allTransactions: Flow<List<TransactionEntity>> = txDao.observeAll()
     val allRules: Flow<List<CategoryRuleEntity>> = ruleDao.observeAll()
@@ -260,9 +260,25 @@ class LedgerRepository(
         val settings = preferences.settings.value
         if (!settings.autoAccessibilityEnabled) return@withLock false
 
-        val prevRecorded = preferences.getGroupCollectionRecordedCents(snapshot.collectionKey)
-        val deltaCents = snapshot.receivedCents - prevRecorded
+        val now = System.currentTimeMillis()
+        val (prevRecorded, lastWatermarkAt) = preferences.getGroupCollectionWatermark(snapshot.collectionKey)
+        var deltaCents = snapshot.receivedCents - prevRecorded
         if (deltaCents <= 0L) return@withLock false
+
+        // 扣减在此之前已经由「微信群收款到账通知」逐笔记入的金额，彻底杜绝通知+详情页双倍入账
+        val notifLookbackSince = if (lastWatermarkAt > 0L) lastWatermarkAt else now - AA_NOTIF_LOOKBACK_MS
+        val recentAaNotifs = txDao.findRecentWeChatGroupCollectionNotifIncomes(notifLookbackSince)
+        var notifiedOffset = 0L
+        for (tx in recentAaNotifs) {
+            if (tx.amountCents > 0L && notifiedOffset + tx.amountCents <= deltaCents) {
+                notifiedOffset += tx.amountCents
+            }
+        }
+        deltaCents -= notifiedOffset
+        if (deltaCents <= 0L) {
+            preferences.saveGroupCollectionRecordedCents(snapshot.collectionKey, snapshot.receivedCents, now)
+            return@withLock false
+        }
 
         val merchant = if (snapshot.title.contains("群收款")) {
             snapshot.title
@@ -285,11 +301,11 @@ class LedgerRepository(
             rawTitle = "微信群收款增量同步",
             rawText = snapshot.rawText,
             settings = settings,
-            eventTimestampMillis = System.currentTimeMillis(),
+            eventTimestampMillis = now,
             isBackfill = false
         )
         // 无论本次是新入账还是被 60s 去重拦截（说明通知已先记入），都推进累计水位线避免重复补记
-        preferences.saveGroupCollectionRecordedCents(snapshot.collectionKey, snapshot.receivedCents)
+        preferences.saveGroupCollectionRecordedCents(snapshot.collectionKey, snapshot.receivedCents, now)
         recorded
     }
 
@@ -368,9 +384,10 @@ class LedgerRepository(
     ): Boolean {
         when (outcome) {
             is ParseOutcome.Ignored -> {
-                // Don't flood log with normal WeChat chat messages, chat screens, or non-CMB SMS
+                // Don't flood log with normal WeChat chat messages, chat screens, or non-bank SMS
                 if (!outcome.reason.contains("普通微信聊天") &&
                     !outcome.reason.contains("聊天窗口") &&
+                    !outcome.reason.contains("非主流银行动账短信") &&
                     !outcome.reason.contains("非招行95555")
                 ) {
                     writeLog(logSource, packageName, rawTitle, rawText, CaptureStatus.IGNORED, outcome.reason)
@@ -437,15 +454,19 @@ class LedgerRepository(
         val now = System.currentTimeMillis()
         val eventTime = if (eventTimestampMillis > 0L) eventTimestampMillis else now
         val windowSec = settings.dedupWindowSeconds.coerceIn(45, 180)
+        val merchantNorm = PaymentParser.normalizeMerchantForMatch(payment.merchant)
 
         // 全额退款自动冲销：查找最近 30 天内匹配的同金额原支出并抵消删除，避免虚增本月支出与收入
         if (payment.isRefund) {
-            val prevOffsetAt = recentRefundOffsets[payment.amountCents]
-            if (prevOffsetAt != null && now - prevOffsetAt <= CROSS_CHANNEL_WINDOW_MS) {
+            val offsetKey = "${payment.amountCents}_${merchantNorm.ifBlank { payment.channel }}"
+            val prevOffsetAt = recentRefundOffsets[offsetKey]
+            val prevGenericAt = if (merchantNorm.isNotBlank()) recentRefundOffsets["${payment.amountCents}_generic"] else null
+            val recentAt = listOfNotNull(prevOffsetAt, prevGenericAt).maxOrNull()
+            if (recentAt != null && now - recentAt <= CROSS_CHANNEL_WINDOW_MS) {
                 writeLog(
                     logSource, packageName, rawTitle, rawText,
                     CaptureStatus.DUPLICATE,
-                    "退款冲销去重拦截（90秒内已抵消同金额 ${MoneyFormat.formatYuanSymbol(payment.amountCents)}）"
+                    "退款冲销去重拦截（90秒内已抵消同笔 ${MoneyFormat.formatYuanSymbol(payment.amountCents)}）"
                 )
                 return false
             }
@@ -458,12 +479,15 @@ class LedgerRepository(
             val targetExpense = PaymentParser.pickRefundTargetExpense(payment, candidates)
             if (targetExpense != null) {
                 txDao.delete(targetExpense)
-                recentRefundOffsets[payment.amountCents] = now
-                while (recentRefundOffsets.size > 32) {
+                recentRefundOffsets[offsetKey] = now
+                if (merchantNorm.isBlank()) {
+                    recentRefundOffsets["${payment.amountCents}_generic"] = now
+                }
+                while (recentRefundOffsets.size > 48) {
                     val eldest = recentRefundOffsets.keys.firstOrNull() ?: break
                     recentRefundOffsets.remove(eldest)
                 }
-                duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime)
+                duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime, merchantNorm, recordSource)
                 writeLog(
                     logSource, packageName, rawTitle, rawText,
                     CaptureStatus.RECORDED,
@@ -477,7 +501,7 @@ class LedgerRepository(
         }
 
         if (!isBackfill &&
-            duplicateGuard.isMemoryDuplicate(payment.channel, payment.type, payment.amountCents, eventTime, windowSec)
+            duplicateGuard.isMemoryDuplicate(payment.channel, payment.type, payment.amountCents, eventTime, windowSec, merchantNorm, recordSource)
         ) {
             writeLog(
                 logSource, packageName, rawTitle, rawText,
@@ -499,10 +523,10 @@ class LedgerRepository(
         val isDbDup = if (isBackfill) {
             recentDb.isNotEmpty()
         } else {
-            duplicateGuard.isDatabaseDuplicate(recentDb, eventTime, windowSec)
+            duplicateGuard.isDatabaseDuplicate(recentDb, eventTime, windowSec, merchantNorm, recordSource)
         }
         if (isDbDup) {
-            duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime)
+            duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime, merchantNorm, recordSource)
             writeLog(
                 logSource, packageName, rawTitle, rawText,
                 CaptureStatus.DUPLICATE,
@@ -512,25 +536,39 @@ class LedgerRepository(
             return false
         }
 
-        // Cross-channel dedup (±90s) between CMB (bank card / 95555 SMS) and WeChat/Alipay
+        // Cross-channel dedup (±90s) between Bank fallback (CMB/BANK SMS) and WeChat/Alipay/UnionPay
         val crossMatches = txDao.findCrossChannelMatchesInWindow(
             type = payment.type,
             amountCents = payment.amountCents,
             startMillis = eventTime - CROSS_CHANNEL_WINDOW_MS,
             endMillis = eventTime + CROSS_CHANNEL_WINDOW_MS
         )
-        if (payment.channel == PaymentChannel.CMB) {
-            if (crossMatches.any { it.channel == PaymentChannel.WECHAT || it.channel == PaymentChannel.ALIPAY }) {
+        val isPrimaryPayChannel = payment.channel == PaymentChannel.WECHAT ||
+            payment.channel == PaymentChannel.ALIPAY ||
+            payment.channel == PaymentChannel.UNIONPAY
+        if (PaymentChannel.isBankFallback(payment.channel)) {
+            if (crossMatches.any {
+                    it.channel == PaymentChannel.WECHAT ||
+                        it.channel == PaymentChannel.ALIPAY ||
+                        it.channel == PaymentChannel.UNIONPAY
+                }
+            ) {
                 writeLog(
                     logSource, packageName, rawTitle, rawText,
                     CaptureStatus.DUPLICATE,
-                    "跨通道去重拦截（微信/支付宝已记入同笔 ${MoneyFormat.formatYuanSymbol(payment.amountCents)}）"
+                    "跨通道去重拦截（微信/支付宝/云闪付已记入同笔 ${MoneyFormat.formatYuanSymbol(payment.amountCents)}）"
                 )
                 return false
             }
-        } else if (payment.channel == PaymentChannel.WECHAT || payment.channel == PaymentChannel.ALIPAY) {
-            val cmbMatch = crossMatches.firstOrNull { it.channel == PaymentChannel.CMB }
-            if (cmbMatch != null) {
+        } else if (isPrimaryPayChannel) {
+            val bankMatch = crossMatches.firstOrNull { tx ->
+                PaymentChannel.isBankFallback(tx.channel) &&
+                    (PaymentParser.normalizeMerchantForMatch(tx.merchant).isEmpty() ||
+                        (merchantNorm.length >= 2 && PaymentParser.normalizeMerchantForMatch(tx.merchant).let {
+                            it.contains(merchantNorm) || merchantNorm.contains(it)
+                        }))
+            }
+            if (bankMatch != null) {
                 val rules = ruleDao.getAllOnce().ifEmpty { CategoryClassifier.defaultBuiltInRules }
                 val betterCategory = CategoryClassifier.classify(
                     merchant = payment.merchant,
@@ -539,26 +577,26 @@ class LedgerRepository(
                     rules = rules
                 )
                 txDao.update(
-                    cmbMatch.copy(
+                    bankMatch.copy(
                         channel = payment.channel,
                         merchant = payment.merchant,
                         category = betterCategory,
-                        note = payment.note.ifBlank { cmbMatch.note },
+                        note = payment.note.ifBlank { bankMatch.note },
                         source = recordSource
                     )
                 )
-                duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime)
+                duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime, merchantNorm, recordSource)
                 ServiceStatusTracker.setPendingCashierSummary("")
                 writeLog(
                     logSource, packageName, rawTitle, rawText,
                     CaptureStatus.DUPLICATE,
-                    "已合并招行兜底记录 → ${PaymentChannel.label(payment.channel)} · ${payment.merchant}"
+                    "已合并银行兜底记录 → ${PaymentChannel.label(payment.channel)} · ${payment.merchant}"
                 )
                 return true
             }
         }
 
-        duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime)
+        duplicateGuard.markSeen(payment.channel, payment.type, payment.amountCents, eventTime, merchantNorm, recordSource)
         ServiceStatusTracker.setPendingCashierSummary("")
 
         val rules = ruleDao.getAllOnce().ifEmpty { CategoryClassifier.defaultBuiltInRules }
@@ -649,6 +687,7 @@ class LedgerRepository(
         private const val DIAG_LOG_DEDUP_MS = 15_000L
         private const val CROSS_CHANNEL_WINDOW_MS = 90_000L
         private const val REFUND_LOOKBACK_MS = 30L * 24L * 60L * 60L * 1000L
+        private const val AA_NOTIF_LOOKBACK_MS = 7L * 24L * 60L * 60L * 1000L
 
         fun currentMonthRange(): Pair<Long, Long> {
             val cal = Calendar.getInstance()

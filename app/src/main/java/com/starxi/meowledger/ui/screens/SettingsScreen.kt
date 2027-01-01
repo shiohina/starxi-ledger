@@ -150,6 +150,14 @@ fun SettingsScreen(
                 ) {
                     Text("✦ 打开逐项权限配置向导", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
+                if (!permissionHealth.notificationListenerGranted || !permissionHealth.accessibilityGranted) {
+                    PermissionRow(
+                        title = "开关变灰 / 受限制的设置解锁",
+                        desc = "Android 13+ 侧载需进应用信息 → 右上角 ⋮ → 允许受限制的设置（vivo 可在 i管家解除管控）",
+                        granted = false,
+                        onClick = { PermissionChecker.openAppDetailsSettings(context) }
+                    )
+                }
                 PermissionRow(
                     title = "通知栏读取权限",
                     desc = "自动识别微信与支付宝收付款通知",
@@ -340,7 +348,7 @@ fun SettingsScreen(
                     label = "卡片毛玻璃不透明度",
                     valueText = "${(settings.skin.cardAlpha * 100).toInt()}%",
                     value = settings.skin.cardAlpha,
-                    range = 0.45f..1.0f,
+                    range = 0.20f..1.0f,
                     onValueChange = { v -> onUpdateCustomSkin { it.copy(cardAlpha = v) } }
                 )
 
@@ -391,17 +399,17 @@ fun SettingsScreen(
                 }
                 if (settings.skin.wallpaperPath.isNotBlank()) {
                     SliderRow(
-                        label = "壁纸透明度",
+                        label = "壁纸可见度",
                         valueText = "${(settings.skin.wallpaperAlpha * 100).toInt()}%",
                         value = settings.skin.wallpaperAlpha,
-                        range = 0.08f..0.65f,
+                        range = 0.15f..1.0f,
                         onValueChange = { v -> onUpdateCustomSkin { it.copy(wallpaperAlpha = v) } }
                     )
                     SliderRow(
-                        label = "壁纸高斯模糊（Android 12+）",
+                        label = "壁纸高斯模糊（0dp 为清晰原图）",
                         valueText = "${settings.skin.wallpaperBlurDp.toInt()}dp",
                         value = settings.skin.wallpaperBlurDp,
-                        range = 0f..18f,
+                        range = 0f..16f,
                         onValueChange = { v -> onUpdateCustomSkin { it.copy(wallpaperBlurDp = v) } }
                     )
                 }

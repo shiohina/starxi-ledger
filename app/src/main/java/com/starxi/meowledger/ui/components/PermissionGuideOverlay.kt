@@ -396,6 +396,58 @@ fun PermissionGuideOverlay(
                     }
                 }
 
+                if (!permissionHealth.notificationListenerGranted || !permissionHealth.accessibilityGranted) {
+                    item(key = "perm_restricted_unlock") {
+                        Surface(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { PermissionChecker.openAppDetailsSettings(context) },
+                            shape = RoundedCornerShape((colors.cardRadiusDp - 3).coerceAtLeast(10).dp),
+                            color = colors.incomeSoft.copy(alpha = 0.90f),
+                            border = BorderStroke(1.2.dp, colors.income.copy(alpha = 0.50f))
+                        ) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 11.dp),
+                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        text = "✦ 权限开关变灰 / 提示「受限制的设置」？",
+                                        fontSize = 12.sp,
+                                        fontWeight = FontWeight.ExtraBold,
+                                        color = colors.textPrimary,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .background(colors.income)
+                                            .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    ) {
+                                        Text(
+                                            text = "去解锁",
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = Color.White
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = "Android 13+ 会默认拦截非应用商店安装包的通知与无障碍权限。先尝试点一次下方开关触发提示，再点此处进「应用信息」→ 右上角 ⋮ →「允许受限制的设置」验证指纹即可解锁。（vivo 若被 i管家拦截请先在 i管家解除管控；华为/荣耀需先放行纯净模式）",
+                                    fontSize = 11.sp,
+                                    color = colors.textSecondary,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+                    }
+                }
+
                 item(key = "perm_notif_listener") {
                     GuidePermissionCard(
                         stepLabel = "必开 1",

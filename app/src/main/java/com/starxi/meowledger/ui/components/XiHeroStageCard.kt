@@ -177,11 +177,13 @@ fun XiHeroStageCard(
             }
         }
 
+        val heroTintAlpha = (colors.card.alpha * (if (colors.isDark) 0.24f else 0.16f)).coerceIn(0.04f, 0.22f)
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(stageRadius),
+            color = colors.card,
             border = BorderStroke(1.4.dp, colors.primary.copy(alpha = 0.34f)),
-            shadowElevation = 6.dp
+            shadowElevation = if (colors.card.alpha >= 0.82f) 4.dp else 0.dp
         ) {
             Box(
                 modifier = Modifier
@@ -189,9 +191,9 @@ fun XiHeroStageCard(
                     .background(
                         Brush.linearGradient(
                             colors = listOf(
-                                colors.primary.copy(alpha = if (colors.isDark) 0.34f else 0.22f),
-                                colors.card.copy(alpha = 0.94f),
-                                colors.expense.copy(alpha = if (colors.isDark) 0.20f else 0.12f)
+                                colors.primary.copy(alpha = heroTintAlpha),
+                                Color.Transparent,
+                                colors.expense.copy(alpha = heroTintAlpha * 0.65f)
                             )
                         )
                     )
@@ -227,7 +229,7 @@ fun XiHeroStageCard(
 
                         Surface(
                             shape = RoundedCornerShape(99.dp),
-                            color = colors.card.copy(alpha = 0.78f),
+                            color = colors.card.copy(alpha = (colors.card.alpha * 0.92f).coerceIn(0.22f, 0.92f)),
                             border = BorderStroke(1.dp, colors.cardBorder)
                         ) {
                             Row(
@@ -331,6 +333,7 @@ fun XiHeroStageCard(
 
                     // Manga Speech Bubble with pointer triangle
                     if (animeCompanionMode) {
+                        val bubbleColor = colors.card.copy(alpha = (colors.card.alpha + 0.08f).coerceIn(0.28f, 0.94f))
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
@@ -349,13 +352,13 @@ fun XiHeroStageCard(
                                     lineTo(0f, size.height)
                                     close()
                                 }
-                                drawPath(tri, color = colors.card)
+                                drawPath(tri, color = bubbleColor)
                             }
 
                             Surface(
                                 modifier = Modifier.fillMaxWidth(),
                                 shape = RoundedCornerShape(16.dp),
-                                color = colors.card.copy(alpha = 0.94f),
+                                color = bubbleColor,
                                 border = BorderStroke(1.2.dp, colors.primary.copy(alpha = 0.34f))
                             ) {
                                 Column(

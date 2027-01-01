@@ -119,11 +119,16 @@ fun StatsScreen(
     }
 
     val channelTotals = remember(periodTxs) {
-        listOf(
+        val base = mutableListOf(
             Triple("微信支付", periodTxs.filter { it.channel == PaymentChannel.WECHAT }.sumOf { it.amountCents }, colors.wechat),
-            Triple("支付宝", periodTxs.filter { it.channel == PaymentChannel.ALIPAY }.sumOf { it.amountCents }, colors.alipay),
-            Triple("手动记账", periodTxs.filter { it.channel == PaymentChannel.MANUAL }.sumOf { it.amountCents }, colors.primary)
+            Triple("支付宝", periodTxs.filter { it.channel == PaymentChannel.ALIPAY }.sumOf { it.amountCents }, colors.alipay)
         )
+        val unionPaySum = periodTxs.filter { it.channel == PaymentChannel.UNIONPAY }.sumOf { it.amountCents }
+        if (unionPaySum > 0L) base.add(Triple("云闪付", unionPaySum, colors.income))
+        val bankSum = periodTxs.filter { PaymentChannel.isBankFallback(it.channel) }.sumOf { it.amountCents }
+        if (bankSum > 0L) base.add(Triple("银行卡", bankSum, colors.expense))
+        base.add(Triple("手动记账", periodTxs.filter { it.channel == PaymentChannel.MANUAL }.sumOf { it.amountCents }, colors.primary))
+        base.toList()
     }
 
     val dailyBars = remember(periodTxs, byYear, yearMonth) {

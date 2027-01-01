@@ -2,6 +2,7 @@ package com.starxi.meowledger.parser
 
 import com.starxi.meowledger.data.MoneyFormat
 import com.starxi.meowledger.data.PaymentChannel
+import com.starxi.meowledger.data.RecordSource
 import com.starxi.meowledger.data.TransactionEntity
 import com.starxi.meowledger.data.TransactionType
 
@@ -22,6 +23,7 @@ data class CashierDraft(
     val merchant: String,
     val rawText: String,
     val sawAuthStep: Boolean,
+    val isAuthSubmitting: Boolean = false,
     val type: String = TransactionType.EXPENSE,
     val capturedAtMillis: Long = System.currentTimeMillis()
 )
@@ -43,8 +45,45 @@ object PaymentParser {
 
     const val PKG_WECHAT = "com.tencent.mm"
     const val PKG_ALIPAY = "com.eg.android.AlipayGphone"
+    const val PKG_UNIONPAY = "com.unionpay"
     const val PKG_CMB = "cmb.pb"
     const val PKG_CMB_LIFE = "com.cmbchina.ccd.pluto.cmbActivity"
+
+    val BANK_APP_PACKAGES: Map<String, String> = mapOf(
+        PKG_CMB to "招商银行",
+        PKG_CMB_LIFE to "招商银行",
+        "com.icbc" to "工商银行",
+        "com.chinamworld.main" to "建设银行",
+        "com.android.bankabc" to "农业银行",
+        "com.chinamworld.bocmbci" to "中国银行",
+        "com.bankcomm.Bankcomm" to "交通银行",
+        "com.yitong.mbank.psbc" to "邮储银行",
+        "com.pingan.paces.ccms" to "平安银行",
+        "cn.com.spdb.mobilebank.per" to "浦发银行",
+        "com.ecitic.bank.mobile" to "中信银行",
+        "com.cebbank.mobile.cemb" to "光大银行",
+        "cn.com.cmbc.newmbank" to "民生银行",
+        "com.cgbchina.xpt" to "广发银行",
+        "com.cib.cibmb" to "兴业银行"
+    )
+
+    private val BANK_SMS_SIGNATURES: List<Pair<String, List<String>>> = listOf(
+        "招商银行" to listOf("95555", "招商银行", "招行"),
+        "工商银行" to listOf("95588", "工商银行", "工行"),
+        "建设银行" to listOf("95533", "建设银行", "建行"),
+        "农业银行" to listOf("95599", "农业银行", "农行"),
+        "中国银行" to listOf("95566", "中国银行", "中行"),
+        "交通银行" to listOf("95559", "交通银行", "交行"),
+        "邮储银行" to listOf("95580", "邮储银行", "邮政储蓄"),
+        "平安银行" to listOf("95511", "平安银行"),
+        "浦发银行" to listOf("95528", "浦发银行"),
+        "中信银行" to listOf("95558", "中信银行"),
+        "光大银行" to listOf("95595", "光大银行"),
+        "民生银行" to listOf("95568", "民生银行"),
+        "广发银行" to listOf("95508", "广发银行"),
+        "兴业银行" to listOf("95561", "兴业银行"),
+        "农商银行" to listOf("966866", "农商银行", "农村商业银行")
+    )
 
     val SMS_PACKAGES: Set<String> = setOf(
         "com.android.mms",
@@ -63,6 +102,12 @@ object PaymentParser {
     fun isCmbPackage(packageName: String): Boolean =
         packageName == PKG_CMB || packageName == PKG_CMB_LIFE
 
+    fun isBankAppPackage(packageName: String): Boolean =
+        packageName in BANK_APP_PACKAGES
+
+    fun isUnionPayPackage(packageName: String): Boolean =
+        packageName == PKG_UNIONPAY
+
     fun isSmsPackage(packageName: String): Boolean {
         if (packageName in SMS_PACKAGES) return true
         val lower = packageName.lowercase()
@@ -70,7 +115,7 @@ object PaymentParser {
     }
 
     fun isCmbOrSmsPackage(packageName: String): Boolean =
-        isCmbPackage(packageName) || isSmsPackage(packageName)
+        isBankAppPackage(packageName) || isSmsPackage(packageName)
 
     fun looksLikeCmbSms(title: String, text: String): Boolean {
         val combined = "$title $text"
@@ -78,6 +123,17 @@ object PaymentParser {
             combined.contains("招商银行") ||
             combined.contains("招行")
     }
+
+    fun detectBankNameFromSms(title: String, text: String): String? {
+        val combined = "$title $text"
+        for ((bankName, markers) in BANK_SMS_SIGNATURES) {
+            if (markers.any { combined.contains(it) }) return bankName
+        }
+        return null
+    }
+
+    fun looksLikeBankSms(title: String, text: String): Boolean =
+        detectBankNameFromSms(title, text) != null
 
     // 纯非支付营销/提醒词：与真实扣款无关，直接过滤
     private val hardPromoKeywords = listOf(
@@ -93,24 +149,37 @@ object PaymentParser {
     )
 
     private val strongPaymentKeywords = listOf(
-        "付款成功", "支付成功", "已完成支付", "支付完成", "已付款给",
-        "已支付", "付款金额", "支付金额", "实付", "你已向", "成功收款",
+        "付款成功", "支付成功", "成功付款", "已完成支付", "支付完成", "付款完成", "已付款给",
+        "已支付", "已支出", "已扣款", "已扣费", "自动扣费", "委托代扣",
+        "付款金额", "支付金额", "实付", "你已向", "成功收款",
         "收款到账", "扣款", "消费", "免密支付", "花呗付款", "交易提醒",
         "支付凭证", "扣费凭证", "付款给", "转账成功", "已转账",
         "转账到账", "转账已收款", "收到转账", "向你转账", "转账给你",
-        "已存入零钱", "已收款"
+        "已存入零钱", "已收款", "已退回", "退款到账", "退款成功", "过期退还"
     )
 
     // 直接带金额的动宾短语（如「付款12.50元（红包抵扣1.00元）」），也算强支付信号
-    private val strongPaymentRegex = Regex("""(?:付款|支付|消费|扣款|收款|转账|转出|入账|转入)\s*(?:人民币)?\s*[¥￥]?\s*[0-9]""")
-    private val expenseAmountRegex = Regex("""(?:付款|支付|消费|扣款|转出|支出|转账给|向[^，。\n]{1,18}?转账)\s*(?:人民币)?\s*[¥￥]?\s*[0-9]""")
-    private val incomeAmountRegex = Regex("""(?:收款|入账|转入|退款|到账|收到转账)\s*(?:人民币)?\s*[¥￥]?\s*[0-9]""")
+    private val strongPaymentRegex = Regex("""(?:付款|支付|消费|支出|扣款|扣费|收款|转账|转出|入账|转入|退回|退款)\s*(?:人民币)?\s*[¥￥]?\s*[0-9]""")
+    private val expenseAmountRegex = Regex("""(?:付款|支付|消费|支出|扣款|扣费|转出|转账给|向[^，。\n]{1,18}?转账)\s*(?:人民币)?\s*[¥￥]?\s*[0-9]""")
+    private val incomeAmountRegex = Regex("""(?:收款|入账|转入|退款|退回|退还|到账|收到转账)\s*(?:人民币)?\s*[¥￥]?\s*[0-9]""")
 
-    private val internalTransferKeywords = listOf(
-        "余额宝转入", "余额宝转出", "转入余额宝", "从余额宝转出",
-        "零钱通转入", "零钱通转出", "转入零钱通", "零钱提现",
-        "提现到账", "提现申请", "余额充值", "零钱充值", "亲属卡额度"
+    // 始终属于内部资金划转（还款/提现/充值/理财互转，绝不重复算消费）
+    private val strictInternalTransferKeywords = listOf(
+        "零钱提现", "提现到账", "提现申请", "银行卡提现", "提现至银行卡",
+        "转出到银行卡", "转入银行卡", "余额提现", "余额充值", "零钱充值",
+        "亲属卡额度", "信用卡还款", "花呗还款", "花呗自动还款", "自动还款",
+        "借呗还款", "白条还款", "账单还款", "还信用卡", "还花呗",
+        "余利宝转入", "余利宝转出", "朝朝宝转入", "朝朝宝转出",
+        "转入朝朝宝", "从朝朝宝转出"
     )
+
+    // 余额宝/零钱通互转词：无购物/退款语境时算内部划转，避免误杀「用余额宝付款」或「退款转入余额宝」
+    private val fundPoolTransferKeywords = listOf(
+        "余额宝转入", "余额宝转出", "转入余额宝", "从余额宝转出",
+        "零钱通转入", "零钱通转出", "转入零钱通", "从零钱通转出"
+    )
+
+    private val internalTransferKeywords = strictInternalTransferKeywords + fundPoolTransferKeywords
 
     private val wechatOfficialTitles = listOf(
         "微信支付", "微信收款助手", "服务通知", "服务消息"
@@ -125,6 +194,11 @@ object PaymentParser {
         "全部账单", "月账单", "收支分析", "统计分析", "账单搜索", "筛选账单"
     )
 
+    private val billDetailMarkers = listOf(
+        "账单详情", "交易单号", "商户单号", "商家订单号",
+        "对订单有疑惑", "对此订单有疑问", "在此商户的交易", "账单服务"
+    )
+
     private val blockedAccessibilityClassHints = listOf(
         "launcherui", "chattingui", "walletorderlist", "billlist", "orderlist",
         "timelineui", "snsui", "addressui", "searchui"
@@ -132,6 +206,8 @@ object PaymentParser {
 
     private val groupTitlePattern = Regex(""".+\(\d{2,4}\)$""")
     private val fullDateTimePattern = Regex("""(20\d{2})[-/年](\d{1,2})[-/月](\d{1,2})日?(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?""")
+    private val monthDayTimePattern = Regex("""(?<!\d)(1[0-2]|0?[1-9])[-/月](3[01]|[12]\d|0?[1-9])日?\s+(\d{1,2}):(\d{2})(?::(\d{2}))?""")
+    private val waitingPeerConfirmRegex = Regex("""待(?!你)[^\n\r]{1,24}?确认收款""")
     private val othersTransferMarkers = listOf(
         "对方已收款", "对方已收钱", "已被领取", "已被领完", "已退还", "已过期"
     )
@@ -141,7 +217,9 @@ object PaymentParser {
         "收款到账", "收款成功", "成功收款", "你已收款", "收款通知", "收到一笔",
         "收到转账", "向你转账", "转账给你", "收到你的", "向你付款",
         "群收款到账", "群收款已到账", "已收到群收款", "群收款收款", "你发起的群收款",
-        "退款成功", "退款到账", "已退款", "已存入零钱", "已存入余额", "已存入你的零钱",
+        "退款成功", "退款到账", "已退款", "已退回", "退回零钱", "退回至", "退回余额", "退回银行卡",
+        "过期退还", "已退还", "退货成功",
+        "已存入零钱", "已存入余额", "已存入你的零钱",
         "微信收款助手", "收钱码收款", "入账", "转入人民币"
     )
 
@@ -149,8 +227,8 @@ object PaymentParser {
     private val explicitExpenseHints = listOf(
         "待对方收款", "对方已收款", "对方已收钱", "转账给", "转给", "转账汇出",
         "转出", "你已向", "已付款给", "付款给", "向商家付款",
-        "付款成功", "支付成功", "已完成支付", "支付完成", "已支付",
-        "付款金额", "消费", "支出", "扣款", "扣费", "免密支付",
+        "付款成功", "支付成功", "成功付款", "已完成支付", "支付完成", "付款完成", "已支付",
+        "付款金额", "支付金额", "实付金额", "实际支付", "消费", "支出", "扣款", "扣费", "免密支付", "自动扣费", "委托代扣",
         "花呗付款", "订单支付", "已付款", "转账成功", "已转账",
         "快捷支付", "银联消费"
     )
@@ -160,25 +238,30 @@ object PaymentParser {
     private val expenseHints = explicitExpenseHints + listOf("向", "交易提醒", "支付凭证")
 
     private val amountPatterns = listOf(
-        // 优先实付/付款金额/向X付款/招行消费人民币，避免把红包、立减金抵扣金额当成实付金额
-        Regex("""(?:实付(?:金额)?|实际支付|付款金额|支付金额|已支付|向[^，。\n]{1,24}?(?:付款|转账)|收款金额|转账金额|消费人民币|支出人民币|扣款人民币|入账人民币|转入人民币|退款人民币|快捷支付人民币)\s*[：:]?\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""),
-        Regex("""(?:付款金额|支付金额|收款金额|消费金额|扣款金额|退款金额|金额)[：:\s]*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""),
+        // 最高优先级：实付金额独立匹配，彻底避免「支付金额：¥15.80，实付金额：¥12.50」被左匹配错抓原价
+        Regex("""(?:实付(?:金额|款)?|实际支付|实际付款)\s*[：:]?\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""),
+        // 次优先：明确带金额标签或动宾短语
+        Regex("""(?:付款金额|支付金额|已支付|向[^，。\n]{1,24}?(?:付款|转账)|收款金额|转账金额|消费人民币|支出人民币|扣款人民币|入账人民币|转入人民币|退款人民币|快捷支付人民币)\s*[：:]?\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""),
+        Regex("""(?:付款金额|支付金额|收款金额|消费金额|扣款金额|退款金额|金额)[：:\s]*[+-]?\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""),
         Regex("""[¥￥]\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)"""),
-        Regex("""(?:支付|付款|消费|支出|收款|扣款|扣费|退款|到账|转账|实付|入账|转入|转出|人民币|RMB|CNY)\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元?"""),
+        Regex("""(?:支付|付款|消费|支出|收款|扣款|扣费|退款|退回|退还|到账|转账|实付|入账|转入|转出|人民币|RMB|CNY)\s*(?:\([^)]{1,14}\)|（[^）]{1,14}）)?\s*[¥￥]?\s*([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元?"""),
         Regex("""([0-9][0-9,]*(?:\.[0-9]{1,2})?)\s*元""")
     )
 
-    // 已确认支付成功页上，¥/元 缺失时允许的独立金额行（两位小数，可带前导负号，排除日期/时间/长单号）
-    private val standaloneAmountPattern = Regex("""^-?([0-9]{1,6}\.[0-9]{2})$""")
+    // 已确认支付成功页上，¥/元 缺失时允许的独立金额行（区分正数行与负数行，排除日期/时间/长单号及优惠抵扣行）
+    private val positiveStandaloneAmountPattern = Regex("""^([0-9]{1,6}\.[0-9]{2})$""")
+    private val negativeStandaloneAmountPattern = Regex("""^-([0-9]{1,6}\.[0-9]{2})$""")
+    private val discountLineMarkers = listOf("立减", "优惠", "抵扣", "红包", "满减", "代金券", "优惠券", "折扣")
 
     private val merchantPatterns = listOf(
         Regex("""(?:商户全称|商户名称|收款商户|退款商户|商家名称|收款方|商户简称|交易对方|商户|商家)[：:\s]+([^\n\r,，。；;]{1,32})"""),
         Regex("""(?:商户|商家)([^\s,，。；;：:]{2,24}?)(?:已退回|已退款|向你退款|退款)"""),
         Regex("""向\s*([^\s,，。；;：:]{1,28}?)\s*(?:付款|支付|转账)"""),
-        Regex("""在\s*([^\s,，。；;：:]{1,28}?)\s*(?:消费|付款|支付)"""),
+        Regex("""在\s*(?:商户|商家)?([^\s,，。；;：:]{1,28}?)\s*(?:消费|付款|支付)"""),
         Regex("""(?:已付款给|付款给|转账给|转给)\s*([^\s,，。；;：:]{1,28})"""),
         Regex("""来自\s*([^\s,，。；;：:]{1,28}?)\s*(?:的转账|的收款|的付款|的红包|的退款)"""),
         Regex("""([^\s,，。；;：:]{1,24}?)\s*向你(?:转账|付款|退款)"""),
+        Regex("""待(?!你|对方)([^\s,，。；;：:]{1,24}?)确认收款"""),
         Regex("""([^\s,，。；;：:]{1,20}?)\s*的红包""")
     )
 
@@ -189,8 +272,8 @@ object PaymentParser {
     )
 
     private val completionAnchors = listOf(
-        "支付成功", "付款成功", "收款成功", "已完成支付", "支付完成",
-        "已付款给", "交易完成", "转账成功", "收钱成功"
+        "支付成功", "付款成功", "成功付款", "收款成功", "已完成支付", "支付完成", "付款完成",
+        "已支付", "已付款给", "交易完成", "交易成功", "转账成功", "收钱成功"
     )
 
     private val cashierHints = listOf(
@@ -219,9 +302,14 @@ object PaymentParser {
         ignoreInternalTransfer: Boolean = true,
         enableCmbFallback: Boolean = true
     ): ParseOutcome {
+        if (isUnionPayPackage(packageName)) {
+            if (!enableCmbFallback) return ParseOutcome.Ignored("银行卡与云闪付兜底已关闭")
+            return parseUnionPayNotification(title, text, ignoreZeroAmount, ignoreInternalTransfer)
+        }
+
         if (isCmbOrSmsPackage(packageName)) {
-            if (!enableCmbFallback) return ParseOutcome.Ignored("招行兜底已关闭")
-            return parseCmbNotification(packageName, title, text, ignoreZeroAmount, ignoreInternalTransfer)
+            if (!enableCmbFallback) return ParseOutcome.Ignored("银行卡与云闪付兜底已关闭")
+            return parseBankNotification(packageName, title, text, ignoreZeroAmount, ignoreInternalTransfer)
         }
 
         val channel = when (packageName) {
@@ -246,12 +334,16 @@ object PaymentParser {
             }
         }
 
+        if (isPendingRefundApplication(combined)) {
+            return ParseOutcome.Ignored("退款申请或审核中，到账后再自动处理")
+        }
+
         if (hardPromoKeywords.any { combined.contains(it) }) {
             return ParseOutcome.Ignored("营销或提醒类通知")
         }
 
-        if (ignoreInternalTransfer && internalTransferKeywords.any { combined.contains(it) }) {
-            return ParseOutcome.Ignored("内部资金划转（余额宝/零钱通/提现）")
+        if (ignoreInternalTransfer && isInternalTransferText(combined)) {
+            return ParseOutcome.Ignored("内部资金划转（还款/提现/余额宝零钱通互转）")
         }
 
         val hasStrongPayment = (strongPaymentKeywords.any { combined.contains(it) } ||
@@ -265,6 +357,15 @@ object PaymentParser {
             if (!isOfficialWeChatPaymentNotification(cleanTitle, cleanText)) {
                 return ParseOutcome.Ignored("普通微信聊天或群聊消息")
             }
+        } else if (channel == PaymentChannel.ALIPAY) {
+            val hasAlipayTxCue = hasStrongPayment ||
+                explicitIncomeHints.any { combined.contains(it) } ||
+                explicitExpenseHints.any { combined.contains(it) } ||
+                isRefundText(combined) ||
+                combined.contains("转账")
+            if (!hasAlipayTxCue) {
+                return ParseOutcome.Ignored("支付宝非交易类通知")
+            }
         }
 
         return extractPayment(
@@ -276,7 +377,61 @@ object PaymentParser {
         )
     }
 
-    private fun parseCmbNotification(
+    private fun parseUnionPayNotification(
+        title: String,
+        text: String,
+        ignoreZeroAmount: Boolean,
+        ignoreInternalTransfer: Boolean
+    ): ParseOutcome {
+        val cleanTitle = title.trim()
+        val cleanText = text.trim()
+        val combined = "$cleanTitle\n$cleanText".trim()
+        if (combined.isBlank()) return ParseOutcome.Unmatched("空通知内容")
+
+        if (isPendingRefundApplication(combined)) {
+            return ParseOutcome.Ignored("云闪付退款申请或审核中")
+        }
+        if (hardPromoKeywords.any { combined.contains(it) } || cmbIgnoreKeywords.any { combined.contains(it) }) {
+            return ParseOutcome.Ignored("云闪付非交易或营销提醒")
+        }
+        if (ignoreInternalTransfer && isInternalTransferText(combined)) {
+            return ParseOutcome.Ignored("云闪付内部资金划转或还款")
+        }
+
+        val amountCents = extractAmountCents(combined)
+            ?: return ParseOutcome.Ignored("云闪付通知无有效金额")
+        if (ignoreZeroAmount && amountCents <= 0L) {
+            return ParseOutcome.Ignored("金额为 0，已按设置忽略")
+        }
+
+        val isIncome = listOf("退款", "退货", "退回", "入账", "收款", "到账").any { combined.contains(it) }
+        val isExpense = listOf("消费", "付款", "支付", "扣款", "扣费", "支出", "乘车", "转出", "转账").any { combined.contains(it) }
+        val type = when {
+            isRefundText(combined) || combined.contains("退货") -> TransactionType.INCOME
+            isIncome && !isExpense -> TransactionType.INCOME
+            isExpense -> TransactionType.EXPENSE
+            else -> return ParseOutcome.Ignored("云闪付非交易类通知")
+        }
+
+        val merchant = extractMerchant(combined).ifBlank {
+            if (type == TransactionType.INCOME) "云闪付入账" else "云闪付消费"
+        }
+        val isRefund = type == TransactionType.INCOME && (isRefundText(combined) || combined.contains("退货"))
+        val signature = "${PaymentChannel.UNIONPAY}_${type}_${amountCents}_${merchant.take(12).lowercase()}"
+        return ParseOutcome.Matched(
+            ParsedPayment(
+                amountCents = amountCents,
+                type = type,
+                channel = PaymentChannel.UNIONPAY,
+                merchant = merchant,
+                note = cleanText.replace('\n', ' ').trim().take(60),
+                rawSignature = signature,
+                isRefund = isRefund
+            )
+        )
+    }
+
+    private fun parseBankNotification(
         packageName: String,
         title: String,
         text: String,
@@ -288,51 +443,63 @@ object PaymentParser {
         val combined = "$cleanTitle\n$cleanText".trim()
         if (combined.isBlank()) return ParseOutcome.Unmatched("空通知内容")
 
-        if (isSmsPackage(packageName) && !looksLikeCmbSms(cleanTitle, cleanText)) {
-            return ParseOutcome.Ignored("非招行95555短信")
+        val bankName = when {
+            isSmsPackage(packageName) -> detectBankNameFromSms(cleanTitle, cleanText)
+                ?: return ParseOutcome.Ignored("非主流银行动账短信")
+            else -> BANK_APP_PACKAGES[packageName] ?: "银行卡"
+        }
+        val channel = if (bankName == "招商银行" || isCmbPackage(packageName)) {
+            PaymentChannel.CMB
+        } else {
+            PaymentChannel.BANK
+        }
+
+        if (isPendingRefundApplication(combined)) {
+            return ParseOutcome.Ignored("${bankName}退款申请或审核中")
         }
 
         if (cmbIgnoreKeywords.any { combined.contains(it) }) {
-            return ParseOutcome.Ignored("招行非动账提醒或验证码")
+            return ParseOutcome.Ignored("${bankName}非动账提醒或验证码")
         }
 
-        if (ignoreInternalTransfer && internalTransferKeywords.any { combined.contains(it) }) {
-            return ParseOutcome.Ignored("内部资金划转")
+        if (ignoreInternalTransfer && isInternalTransferText(combined)) {
+            return ParseOutcome.Ignored("内部资金划转或信用卡还款")
         }
 
         val amountCents = extractAmountCents(combined)
-            ?: return ParseOutcome.Ignored("招行通知无有效金额")
+            ?: return ParseOutcome.Ignored("${bankName}通知无有效金额")
 
         if (ignoreZeroAmount && amountCents <= 0L) {
             return ParseOutcome.Ignored("金额为 0，已按设置忽略")
         }
 
-        val isIncome = listOf("入账", "转入", "退款", "收款入账", "收款到账", "退回", "工资").any { combined.contains(it) }
-        val isExpense = listOf("消费", "支出", "扣款", "付款", "快捷支付", "银联消费", "转出", "转账汇出", "代扣", "财付通", "支付宝").any {
+        val isIncome = listOf("入账", "转入", "退款", "退货", "收款入账", "收款到账", "退回", "退还", "工资", "代发", "收入").any { combined.contains(it) }
+        val isExpense = listOf("消费", "支出", "扣款", "扣费", "付款", "快捷支付", "银联", "转出", "转账汇出", "代扣", "财付通", "支付宝", "美团", "抖音", "网银支付", "POS").any {
             combined.contains(it)
         }
         val type = when {
             isIncome && !isExpense -> TransactionType.INCOME
-            isIncome && (combined.contains("入账") || combined.contains("退款") || combined.contains("转入")) -> TransactionType.INCOME
+            isIncome && (combined.contains("入账") || combined.contains("退款") || combined.contains("退回") || combined.contains("退货") || combined.contains("转入") || combined.contains("收入")) -> TransactionType.INCOME
             isExpense -> TransactionType.EXPENSE
-            else -> return ParseOutcome.Unmatched("招行通知未命中收支关键词")
+            else -> return ParseOutcome.Unmatched("${bankName}通知未命中收支关键词")
         }
 
         val merchant = extractMerchant(combined).ifBlank {
             when {
-                combined.contains("财付通") -> "招商银行(微信支付)"
-                combined.contains("支付宝") -> "招商银行(支付宝)"
-                type == TransactionType.INCOME -> "招商银行入账"
-                else -> "招商银行消费"
+                combined.contains("财付通") || combined.contains("微信") -> "${bankName}(微信支付)"
+                combined.contains("支付宝") -> "${bankName}(支付宝)"
+                combined.contains("云闪付") || combined.contains("银联") -> "${bankName}(云闪付)"
+                type == TransactionType.INCOME -> "${bankName}入账"
+                else -> "${bankName}消费"
             }
         }
-        val isRefund = type == TransactionType.INCOME && isRefundText(combined)
-        val signature = "${PaymentChannel.CMB}_${type}_${amountCents}_${merchant.take(12).lowercase()}"
+        val isRefund = type == TransactionType.INCOME && (isRefundText(combined) || combined.contains("退货"))
+        val signature = "${channel}_${type}_${amountCents}_${merchant.take(12).lowercase()}"
         return ParseOutcome.Matched(
             ParsedPayment(
                 amountCents = amountCents,
                 type = type,
-                channel = PaymentChannel.CMB,
+                channel = channel,
                 merchant = merchant,
                 note = cleanText.replace('\n', ' ').trim().take(60),
                 rawSignature = signature,
@@ -364,22 +531,21 @@ object PaymentParser {
         if (isChatOrBillListScreen(windowClassName, cleaned, joined)) {
             return ParseOutcome.Ignored("聊天窗口或历史账单列表，非独立交易结果页")
         }
-        val isPendingReceiveScreen = (joined.contains("待你收款") || joined.contains("确认收款") || joined.contains("待确认收款")) &&
-            !joined.contains("已收款") && !joined.contains("已存入零钱")
+        val isPendingReceiveScreen = isPendingSelfReceiveText(joined)
         if (!isPendingReceiveScreen && containsStaleTransactionDate(joined, nowMillis)) {
             return ParseOutcome.Ignored("历史账单或历史交易记录，跳过不记")
         }
 
-        if (ignoreInternalTransfer && internalTransferKeywords.any { joined.contains(it) }) {
+        if (ignoreInternalTransfer && isInternalTransferText(joined)) {
             return ParseOutcome.Ignored("内部资金划转页面")
         }
 
-        // 1. 微信/支付宝拆红包入账页（「已存入零钱」/「已存入余额」/「来自XX的红包」）
-        val isRedPacketCompose = joined.contains("塞钱进红包") || joined.contains("发红包") && !joined.contains("已存入") && !joined.contains("支付成功")
-        val isRedPacketReceived = !isRedPacketCompose && (
+        // 1. 微信/支付宝拆红包入账页（必须含红包/手气最佳且非退款，避免误吞收款码到账或退款页）
+        val isRedPacketCompose = joined.contains("塞钱进红包") || (joined.contains("发红包") && !joined.contains("已存入") && !joined.contains("支付成功"))
+        val isRedPacketReceived = !isRedPacketCompose &&
+            !isRefundText(joined) &&
             (joined.contains("已存入零钱") || joined.contains("已存入余额")) &&
-                (joined.contains("红包") || joined.contains("个红包") || joined.contains("手气最佳") || !joined.contains("转账"))
-            )
+            (joined.contains("红包") || joined.contains("个红包") || joined.contains("手气最佳"))
         if (isRedPacketReceived) {
             val standalone = extractStandaloneAmountLine(cleaned)
             val parserText = if (standalone != null) "金额：$standalone\n$joined" else joined
@@ -402,15 +568,16 @@ object PaymentParser {
             )
         }
 
-        // 2. 微信/支付宝转账待确认页不提前入账（避免点进对话未收钱就记）
-        val isPendingTransferReceive = (joined.contains("待你收款") || joined.contains("确认收款") || joined.contains("待确认收款")) &&
-            !joined.contains("已收款") && !joined.contains("已存入零钱")
-        if (isPendingTransferReceive) {
+        // 2. 微信/支付宝转账待本人确认收款页不提前入账（严格排除「待对方/待XX确认收款」发出转账页）
+        if (isPendingSelfReceiveText(joined)) {
             return ParseOutcome.Unmatched("转账待确认收款，确认后自动入账")
         }
 
-        // 3. 微信/支付宝发出转账完成页（优先判断，防止含「待对方收款」被后续收款分支误判）
+        // 3. 微信/支付宝发出转账完成页（优先判断，防止含「待对方收款 / 待XX确认收款」被后续收款分支误判）
+        val isWaitingPeerConfirmResult = waitingPeerConfirmRegex.containsMatchIn(joined) &&
+            (cleaned.any { it == "完成" } || joined.contains("支付成功") || joined.contains("付款成功") || joined.contains("转账成功"))
         val isTransferSent = (joined.contains("待对方收款") || joined.contains("转账成功") ||
+            isWaitingPeerConfirmResult ||
             (joined.contains("已转账") && (cleaned.any { it == "完成" } || joined.contains("转给") || joined.contains("转账给")))) &&
             !joined.contains("已存入零钱") && !joined.contains("已存入你的零钱") &&
             !joined.contains("你已收款") && !joined.contains("向你转账") && !joined.contains("转账给你")
@@ -542,14 +709,13 @@ object PaymentParser {
         // Already a completion screen or a pending receive screen — never arm as expense cashier
         if (completionAnchors.any { joined.contains(it) } ||
             joined.contains("已存入零钱") ||
-            joined.contains("待你收款") ||
-            joined.contains("确认收款") ||
-            joined.contains("待确认收款") ||
+            waitingPeerConfirmRegex.containsMatchIn(joined) ||
+            isPendingSelfReceiveText(joined) ||
             joined.contains("1天内未确认")
         ) {
             return null
         }
-        if (internalTransferKeywords.any { joined.contains(it) }) {
+        if (isInternalTransferText(joined)) {
             return null
         }
 
@@ -580,11 +746,16 @@ object PaymentParser {
             }
         }
         val isCompactAuthPayState = isCashierClass &&
-            (clsLower.contains("liteapp") || clsLower.contains("remittance") || clsLower.contains("walletpay")) &&
+            (clsLower.contains("liteapp") || clsLower.contains("remittance") ||
+                clsLower.contains("walletpay") || clsLower.contains("luckymoney")) &&
             (joined.contains("微信支付") || joined.contains("支付宝")) &&
             !joined.contains("付款方式") &&
             !joined.contains("更改") &&
-            !joined.contains("添加备注")
+            !joined.contains("添加备注") &&
+            !joined.contains("使用密码") &&
+            !joined.contains("请输入支付密码") &&
+            !joined.contains("确认支付") &&
+            !joined.contains("立即支付")
         val sawAuth = cashierAuthHints.any { joined.contains(it) } || isCompactAuthPayState
         return CashierDraft(
             packageName = packageName,
@@ -593,6 +764,7 @@ object PaymentParser {
             merchant = merchant,
             rawText = cleaned.take(10).joinToString(" | "),
             sawAuthStep = sawAuth,
+            isAuthSubmitting = isCompactAuthPayState,
             type = TransactionType.EXPENSE
         )
     }
@@ -620,9 +792,7 @@ object PaymentParser {
 
         if (isChatOrBillListScreen(windowClassName, cleaned, joined)) return null
 
-        val isPendingReceive = (joined.contains("待你收款") || joined.contains("确认收款") || joined.contains("待确认收款")) &&
-            !joined.contains("已收款") && !joined.contains("已存入零钱") && !joined.contains("待对方收款")
-        if (!isPendingReceive) return null
+        if (!isPendingSelfReceiveText(joined)) return null
 
         val standalone = extractStandaloneAmountLine(cleaned)
         val parserText = if (standalone != null) "金额：$standalone\n$joined" else joined
@@ -663,13 +833,11 @@ object PaymentParser {
         val isAaScreen = clsLower.contains("paylistaa") || joined.contains("发起的群收款")
         if (!isAaScreen) return null
 
-        // 仅同步「本人作为发起人」的活跃群收款：支持进行中（提醒群成员付款）与已收齐（收到¥XX.XX / 收到的钱将存入零钱）
+        // 仅同步「本人作为发起人」的活跃群收款：必须含发起人专属控件（提醒群成员付款 / 停止收款 / 收到的钱将存入零钱），
+        // 不再放行裸「已收齐」，防止误把别人发起且已收齐的群收款记成本人收入
         val isInitiatorOwned = joined.contains("提醒群成员付款") ||
             joined.contains("停止收款") ||
-            joined.contains("已收齐") ||
-            joined.contains("收到的钱将存入零钱") ||
-            ((joined.contains("已收到") || joined.contains("收到¥") || joined.contains("收到￥")) &&
-                joined.contains("人已支付") && !joined.contains("去支付") && !joined.contains("立即支付"))
+            joined.contains("收到的钱将存入零钱")
         if (!isInitiatorOwned) return null
         if (joined.contains("已停止收款") || joined.contains("已过期")) return null
 
@@ -709,6 +877,19 @@ object PaymentParser {
             receivedCents = receivedCents,
             rawText = cleaned.take(12).joinToString(" | ")
         )
+    }
+
+    private fun isPendingSelfReceiveText(joined: String): Boolean {
+        if (waitingPeerConfirmRegex.containsMatchIn(joined) ||
+            joined.contains("待对方收款") ||
+            joined.contains("提醒对方收款") ||
+            joined.contains("已收款") ||
+            joined.contains("已存入零钱")
+        ) {
+            return false
+        }
+        return joined.contains("待你收款") || joined.contains("待你确认收款") ||
+            joined.contains("确认收款") || joined.contains("待确认收款")
     }
 
     private fun mergeSplitCurrencyLines(lines: List<String>): List<String> {
@@ -766,7 +947,7 @@ object PaymentParser {
             !combined.contains("你已向") && !combined.contains("支付成功")
 
         val type = when {
-            combined.contains("退款") -> TransactionType.INCOME
+            isRefundText(combined) -> TransactionType.INCOME
             isGroupCollectionIncome -> TransactionType.INCOME
             isExplicitExpense && !isExplicitIncome -> TransactionType.EXPENSE
             isExplicitIncome && !isExplicitExpense -> TransactionType.INCOME
@@ -802,20 +983,38 @@ object PaymentParser {
         )
     }
 
-    internal fun isRefundText(text: String): Boolean {
-        if (listOf("退款申请", "申请退款", "待退款", "退款审核").any { text.contains(it) } &&
-            !listOf("退款成功", "退款到账", "已退款", "退回", "退款人民币").any { text.contains(it) }
-        ) {
-            return false
+    private fun isPendingRefundApplication(text: String): Boolean {
+        val hasPendingCue = listOf("退款申请", "申请退款", "待退款", "退款审核", "退款处理中").any { text.contains(it) }
+        if (!hasPendingCue) return false
+        val hasCompletedCue = listOf(
+            "退款成功", "退款到账", "已退款", "已退回", "退回零钱", "退回至", "退回余额", "退回银行卡", "退款人民币", "退货成功"
+        ).any { text.contains(it) }
+        return !hasCompletedCue
+    }
+
+    internal fun isInternalTransferText(text: String): Boolean {
+        if (strictInternalTransferKeywords.any { text.contains(it) }) return true
+        if (fundPoolTransferKeywords.any { text.contains(it) }) {
+            // 若是直接购物扣款或退款转入余额宝/零钱通，不按内部资金划转丢弃
+            val hasShoppingOrRefundContext = listOf(
+                "付款成功", "支付成功", "成功付款", "消费", "商户", "商家", "付款给", "退款", "已退回", "退货"
+            ).any { text.contains(it) }
+            return !hasShoppingOrRefundContext
         }
-        return listOf("退款", "退回").any { text.contains(it) }
+        return false
+    }
+
+    internal fun isRefundText(text: String): Boolean {
+        if (isPendingRefundApplication(text)) return false
+        return listOf("退款", "退回", "过期退还", "已退还", "退货成功").any { text.contains(it) }
     }
 
     /**
      * Picks the best matching original expense to offset when a full refund arrives.
      * - Same channel + overlapping merchant wins first
-     * - CMB bank refund may offset WeChat/Alipay/CMB expenses (bank card bound in WeChat/Alipay)
-     * - WeChat refund will not cross-delete an Alipay expense (and vice versa)
+     * - Bank card refund (CMB/BANK) may offset WeChat/Alipay/UnionPay/Bank expenses
+     * - Never deletes a clearly different named merchant (e.g. Refund from Store A will NEVER delete Lunch B)
+     * - Generic-merchant fallback only deletes auto-recorded expenses, never manual/imported records
      */
     fun pickRefundTargetExpense(
         refund: ParsedPayment,
@@ -838,33 +1037,52 @@ object PaymentParser {
             }
             if (exactSameChannel != null) return exactSameChannel
 
-            // 2. Compatible channel (e.g. CMB <-> WeChat/Alipay) + merchant overlap
+            // 2. Compatible channel (e.g. Bank <-> WeChat/Alipay/UnionPay) + merchant overlap
             val crossMerchant = eligible.firstOrNull { tx ->
                 merchantsOverlap(refundMerchantNorm, tx.merchant)
             }
             if (crossMerchant != null) return crossMerchant
+
+            // 3. Named refund may ONLY fall back to an auto-recorded expense with a generic merchant,
+            //    NEVER to a different named merchant (prevents deleting an unrelated lunch/order!)
+            val autoGenericSameChannel = eligible.firstOrNull { tx ->
+                tx.channel == refund.channel &&
+                    isAutoRecordedSource(tx.source) &&
+                    normalizeMerchantForMatch(tx.merchant).isEmpty()
+            }
+            if (autoGenericSameChannel != null) return autoGenericSameChannel
+
+            return eligible.firstOrNull { tx ->
+                isAutoRecordedSource(tx.source) &&
+                    normalizeMerchantForMatch(tx.merchant).isEmpty()
+            }
         }
 
-        // 3. Most recent expense on the exact same channel
-        val sameChannelLatest = eligible.firstOrNull { it.channel == refund.channel }
+        // 4. Generic refund (e.g. CMB SMS "收到财付通退款"): prefer auto-recorded on same channel, then compatible channel
+        val autoEligible = eligible.filter { isAutoRecordedSource(it.source) }
+        val sameChannelLatest = autoEligible.firstOrNull { it.channel == refund.channel }
         if (sameChannelLatest != null) return sameChannelLatest
-
-        // 4. Fallback for CMB card refund offsetting recent WeChat/Alipay card spend
-        return eligible.firstOrNull()
+        return autoEligible.firstOrNull()
     }
+
+    private fun isAutoRecordedSource(source: String): Boolean =
+        source == RecordSource.AUTO_NOTIFICATION || source == RecordSource.AUTO_ACCESSIBILITY
 
     private fun isRefundChannelCompatible(refundChannel: String, expenseChannel: String): Boolean {
         if (refundChannel == expenseChannel) return true
-        return refundChannel == PaymentChannel.CMB || expenseChannel == PaymentChannel.CMB
+        return PaymentChannel.isBankFallback(refundChannel) || PaymentChannel.isBankFallback(expenseChannel)
     }
 
-    private fun normalizeMerchantForMatch(name: String): String {
+    private val genericBankMerchantRegex = Regex("""^.{2,8}银行(?:\((?:微信支付|支付宝|云闪付)\)|消费|入账)?$""")
+
+    internal fun normalizeMerchantForMatch(name: String): String {
         val generic = setOf(
             "微信支付", "微信收款", "支付宝付款", "支付宝收款",
-            "招商银行入账", "招商银行消费", "招商银行(微信支付)", "招商银行(支付宝)"
+            "云闪付", "云闪付消费", "云闪付入账", "银行卡", "银行卡消费", "银行卡入账",
+            "微信转账", "支付宝转账", "微信转账收款", "支付宝转账收款"
         )
         val trimmed = name.trim()
-        if (trimmed in generic) return ""
+        if (trimmed in generic || genericBankMerchantRegex.matches(trimmed)) return ""
         return trimmed.lowercase().replace(Regex("""[\s()（）\-_·]"""), "")
     }
 
@@ -918,6 +1136,10 @@ object PaymentParser {
         if (billListMarkers.any { joined.contains(it) }) {
             return true
         }
+        // 严禁把单笔历史账单详情页当成实时支付完成页（防止付完款 2~9 分钟内点看账单详情导致双记）
+        if (billDetailMarkers.any { joined.contains(it) }) {
+            return true
+        }
         // 群聊窗口标题通常在最顶部带人数括号，如 “相亲相爱一家人(28)”，需排除银行卡尾号如 “招商银行储蓄卡(1234)”
         val hasGroupTitle = cleaned.take(3).any { line ->
             groupTitlePattern.matches(line) &&
@@ -942,8 +1164,9 @@ object PaymentParser {
      * (e.g. user is browsing historical bill details, old transfer details, or old red packets).
      */
     internal fun containsStaleTransactionDate(text: String, nowMillis: Long): Boolean {
+        if (text.contains("昨天") || text.contains("前天")) return true
+
         val matches = fullDateTimePattern.findAll(text).toList()
-        if (matches.isEmpty()) return false
         var latestFoundMillis = Long.MIN_VALUE
         for (m in matches) {
             val year = m.groupValues[1].toIntOrNull() ?: continue
@@ -972,6 +1195,35 @@ object PaymentParser {
             val ts = cal.timeInMillis
             if (ts > latestFoundMillis) latestFoundMillis = ts
         }
+
+        // Also check non-year "MM月DD日 HH:mm" or "MM-DD HH:mm" timestamps on detail screens
+        if (latestFoundMillis == Long.MIN_VALUE) {
+            val nowCal = java.util.Calendar.getInstance().apply { timeInMillis = nowMillis }
+            val curYear = nowCal.get(java.util.Calendar.YEAR)
+            for (m in monthDayTimePattern.findAll(text)) {
+                val month = m.groupValues[1].toIntOrNull() ?: continue
+                val day = m.groupValues[2].toIntOrNull() ?: continue
+                val hour = m.groupValues[3].toIntOrNull() ?: continue
+                val minute = m.groupValues[4].toIntOrNull() ?: continue
+                val second = m.groupValues[5].toIntOrNull() ?: 0
+                if (month !in 1..12 || day !in 1..31) continue
+                val cal = java.util.Calendar.getInstance().apply {
+                    set(java.util.Calendar.YEAR, curYear)
+                    set(java.util.Calendar.MONTH, month - 1)
+                    set(java.util.Calendar.DAY_OF_MONTH, day)
+                    set(java.util.Calendar.HOUR_OF_DAY, hour.coerceIn(0, 23))
+                    set(java.util.Calendar.MINUTE, minute.coerceIn(0, 59))
+                    set(java.util.Calendar.SECOND, second.coerceIn(0, 59))
+                    set(java.util.Calendar.MILLISECOND, 0)
+                }
+                if (cal.timeInMillis - nowMillis > 24L * 60L * 60L * 1000L) {
+                    cal.add(java.util.Calendar.YEAR, -1)
+                }
+                val ts = cal.timeInMillis
+                if (ts > latestFoundMillis) latestFoundMillis = ts
+            }
+        }
+
         if (latestFoundMillis == Long.MIN_VALUE) return false
         return nowMillis - latestFoundMillis > STALE_TRANSACTION_MS
     }
@@ -979,10 +1231,32 @@ object PaymentParser {
     private const val STALE_TRANSACTION_MS = 10L * 60L * 1000L
 
     private fun extractStandaloneAmountLine(lines: List<String>): String? {
-        for (raw in lines) {
-            val m = standaloneAmountPattern.find(raw.trim()) ?: continue
+        fun isPrecededByDiscountLabel(idx: Int): Boolean {
+            if (idx <= 0) return false
+            val prev = lines[idx - 1]
+            // 仅当上一行是纯优惠标签（本身不含数字，如「立减优惠」+ 下一行「-1.00」）时才跳过，
+            // 若上一行本身已带金额（如「立减金抵扣1.00元」），则下一行「12.50」正是实付金额！
+            return !prev.any { it.isDigit() } && discountLineMarkers.any { prev.contains(it) }
+        }
+
+        // Pass 1: prefer positive unsigned standalone amount lines (not preceded by a bare discount label)
+        for (i in lines.indices) {
+            val m = positiveStandaloneAmountPattern.find(lines[i].trim()) ?: continue
+            if (isPrecededByDiscountLabel(i)) continue
             val cents = MoneyFormat.parseToCents(m.groupValues[1]) ?: continue
             if (cents > 0L && cents <= 100_000_000_00L) return m.groupValues[1]
+        }
+
+        // Pass 2: only consider negative standalone lines (e.g. Alipay "-12.50") if page has no explicit ¥/￥ amount
+        //         and the line is not preceded by a bare promo/discount label (prevents "-1.00" discount stealing real pay!)
+        val hasExplicitCurrency = lines.any { it.contains("¥") || it.contains("￥") }
+        if (!hasExplicitCurrency) {
+            for (i in lines.indices) {
+                val m = negativeStandaloneAmountPattern.find(lines[i].trim()) ?: continue
+                if (isPrecededByDiscountLabel(i)) continue
+                val cents = MoneyFormat.parseToCents(m.groupValues[1]) ?: continue
+                if (cents > 0L && cents <= 100_000_000_00L) return m.groupValues[1]
+            }
         }
         return null
     }

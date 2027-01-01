@@ -630,4 +630,333 @@ class PaymentParserTest {
         assertTrue(outcome is ParseOutcome.Unmatched)
         assertEquals(null, PaymentParser.parseCashierDraft(PaymentParser.PKG_WECHAT, typingLines, cls))
     }
+
+    @Test
+    fun wechatOfflinePayCodeResultPageAndWhitelistMatched() {
+        val kindaCls = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+        val purseCls = "com.tencent.mm.plugin.offline.ui.WalletOfflineCoinPurseUI"
+        assertTrue(com.starxi.meowledger.service.AutoLedgerAccessibilityService.isWhitelistedPaymentClass(kindaCls))
+        assertTrue(com.starxi.meowledger.service.AutoLedgerAccessibilityService.isWhitelistedPaymentClass(purseCls))
+        assertTrue(!com.starxi.meowledger.service.AutoLedgerAccessibilityService.isWhitelistedPaymentClass("com.tencent.mm.ui.LauncherUI"))
+        assertTrue(!com.starxi.meowledger.service.AutoLedgerAccessibilityService.isWhitelistedPaymentClass("com.tencent.mm.plugin.sns.ui.SnsTimeLineUI"))
+        assertTrue(com.starxi.meowledger.service.AutoLedgerAccessibilityService.isTransientWidgetClass("com.tencent.mm.ui.widget.dialog.h2"))
+
+        val outcome = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf("支付成功", "星汐便利店", "￥", "15.50", "完成"),
+            windowClassName = kindaCls
+        )
+        assertTrue(outcome is ParseOutcome.Matched)
+        val p = (outcome as ParseOutcome.Matched).payment
+        assertEquals(1550L, p.amountCents)
+        assertEquals(TransactionType.EXPENSE, p.type)
+        assertEquals(PaymentChannel.WECHAT, p.channel)
+        assertEquals("星汐便利店", p.merchant)
+    }
+
+    @Test
+    fun wechatTransferResultWaitingPeerConfirmAndCompactAuthState() {
+        val remitCls = "com.tencent.mm.plugin.remittance.ui.RemittanceUI"
+        val kindaCls = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+
+        // 1. 初始转账密码页（含付款方式）不应直接标记 isAuthSubmitting，防按返回取消误记
+        val initialDraft = PaymentParser.parseCashierDraft(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf("关闭", "使用密码", "向星汐好友转账", "¥48.00", "付款方式，已选择零钱"),
+            windowClassName = remitCls
+        )
+        assertTrue(initialDraft != null)
+        assertEquals(4800L, initialDraft!!.amountCents)
+        assertTrue(!initialDraft.isAuthSubmitting)
+
+        // 2. 指纹验证通过后的精简提交态（无付款方式/关闭）必须标记 isAuthSubmitting=true
+        val compactDraft = PaymentParser.parseCashierDraft(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf("向星汐好友转账", "¥48.00", "微信支付"),
+            windowClassName = remitCls
+        )
+        assertTrue(compactDraft != null)
+        assertEquals(4800L, compactDraft!!.amountCents)
+        assertTrue(compactDraft.isAuthSubmitting)
+
+        // 3. 转账完成页「待XX确认收款 + 完成」直接识别为 EXPENSE 并提取收款人，且绝不能被误判为待本人收款
+        val resultLines = listOf("待星汐好友确认收款", "¥48.00", "完成")
+        assertEquals(null, PaymentParser.parsePendingReceiveDraft(PaymentParser.PKG_WECHAT, resultLines, kindaCls))
+        val resultOutcome = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = resultLines,
+            windowClassName = kindaCls
+        )
+        assertTrue(resultOutcome is ParseOutcome.Matched)
+        val rp = (resultOutcome as ParseOutcome.Matched).payment
+        assertEquals(4800L, rp.amountCents)
+        assertEquals(TransactionType.EXPENSE, rp.type)
+        assertEquals("星汐好友", rp.merchant)
+
+        // 4. 从聊天再次点开未收款转账详情（无「完成」按钮）绝不误重记
+        val revisitDetail = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf("待星汐好友确认收款", "¥48.00", "1天内对方未收款，将退还给你", "提醒对方收款"),
+            windowClassName = "com.tencent.mm.plugin.remittance.ui.RemittanceDetailUI"
+        )
+        assertTrue(revisitDetail is ParseOutcome.Unmatched)
+    }
+
+    @Test
+    fun actualPaidAmountBeatsOriginalAmountAndNegativeDiscountNeverStealsAmount() {
+        // 1. 实付金额排在支付金额之后，依然必须优先提取实付 12.50，绝不能左匹配错抓原价 15.80
+        val notif = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_WECHAT,
+            title = "微信支付",
+            text = "支付金额：¥15.80，优惠抵扣¥3.30，实付金额：¥12.50，商户星汐面馆"
+        )
+        assertTrue(notif is ParseOutcome.Matched)
+        assertEquals(1250L, (notif as ParseOutcome.Matched).payment.amountCents)
+
+        // 2. 页面含独立负号优惠抵扣行 "-1.00" 与实付 "12.50"，绝不能被 "-1.00" 抢走金额
+        val screen = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_ALIPAY,
+            screenLines = listOf("支付成功", "星汐便利店", "立减优惠", "-1.00", "12.50", "完成"),
+            windowClassName = "com.alipay.android.msp.ui.views.MspContainerActivity"
+        )
+        assertTrue(screen is ParseOutcome.Matched)
+        assertEquals(1250L, (screen as ParseOutcome.Matched).payment.amountCents)
+    }
+
+    @Test
+    fun billDetailScreenAndNonYearStaleDateNeverDoubleRecord() {
+        val now = java.util.Calendar.getInstance().apply {
+            set(2027, java.util.Calendar.JANUARY, 1, 18, 25, 0)
+            set(java.util.Calendar.MILLISECOND, 0)
+        }.timeInMillis
+
+        // 付完款 3 分钟后在 UIPageFragmentActivity 里点开单笔账单详情页，必须拦截绝不重记
+        val billDetail = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf(
+                "账单详情", "星汐早餐店", "-15.50", "当前状态", "支付成功",
+                "支付时间", "2027年01月01日 18:22:00", "交易单号", "4200001234567890", "对订单有疑惑"
+            ),
+            windowClassName = "com.tencent.mm.framework.app.UIPageFragmentActivity",
+            nowMillis = now
+        )
+        assertTrue(billDetail is ParseOutcome.Ignored)
+
+        // 无年份月日（超过 10 分钟）与「昨天」必须判定为历史交易
+        assertTrue(PaymentParser.containsStaleTransactionDate("付款时间 昨天 19:10", now))
+        assertTrue(PaymentParser.containsStaleTransactionDate("付款时间 12月30日 19:10", now))
+        assertTrue(!PaymentParser.containsStaleTransactionDate("付款时间 01月01日 18:22", now))
+    }
+
+    @Test
+    fun refundOffsetNeverDeletesUnrelatedNamedMerchantOrManualRecord() {
+        val refundA = ParsedPayment(
+            amountCents = 3000L,
+            type = TransactionType.INCOME,
+            channel = PaymentChannel.WECHAT,
+            merchant = "淘宝数码店",
+            note = "退款到账",
+            rawSignature = "sig_refund_a",
+            isRefund = true
+        )
+        val unrelatedLunch = TransactionEntity(
+            id = 10L,
+            amountCents = 3000L,
+            type = TransactionType.EXPENSE,
+            category = "餐饮",
+            merchant = "食堂二楼面馆",
+            channel = PaymentChannel.WECHAT,
+            source = RecordSource.AUTO_NOTIFICATION,
+            timestampMillis = 1_700_000_000_000L
+        )
+        // 具名商户 A 退款找不到 A 原账时，绝不能误删同金额的具名商户 B（食堂二楼面馆）
+        assertEquals(null, PaymentParser.pickRefundTargetExpense(refundA, listOf(unrelatedLunch)))
+
+        // 通用商户退款（无具名商户）绝不能误删手动记的账
+        val genericRefund = refundA.copy(merchant = "微信支付")
+        val manualExpense = unrelatedLunch.copy(id = 11L, source = RecordSource.MANUAL)
+        assertEquals(null, PaymentParser.pickRefundTargetExpense(genericRefund, listOf(manualExpense)))
+    }
+
+    @Test
+    fun refundApplicationIgnoredWhileReturnedWithoutRefundWordParsedAsIncome() {
+        // 退款申请/审核中绝不能提前记收入
+        val pendingRefund = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_ALIPAY,
+            title = "支付宝",
+            text = "退款申请已提交，退款金额¥50.00，请等待商家审核"
+        )
+        assertTrue(pendingRefund is ParseOutcome.Ignored)
+
+        // 不含「退款」二字、只写「已退回」或「过期退还」的真实到账通知必须判为退款 INCOME
+        val returned = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_WECHAT,
+            title = "微信支付",
+            text = "商户星汐潮玩已退回¥59.90至零钱"
+        )
+        assertTrue(returned is ParseOutcome.Matched)
+        val rp = (returned as ParseOutcome.Matched).payment
+        assertEquals(TransactionType.INCOME, rp.type)
+        assertTrue(rp.isRefund)
+        assertEquals(5990L, rp.amountCents)
+
+        val expiredTransfer = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_WECHAT,
+            title = "微信支付",
+            text = "转账过期退还50.00元至零钱"
+        )
+        assertTrue(expiredTransfer is ParseOutcome.Matched)
+        val ep = (expiredTransfer as ParseOutcome.Matched).payment
+        assertEquals(TransactionType.INCOME, ep.type)
+        assertTrue(ep.isRefund)
+        assertEquals(5000L, ep.amountCents)
+    }
+
+    @Test
+    fun repaymentFilteredAsInternalTransferWhileYuebaoShoppingKept() {
+        val huabeiRepay = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_ALIPAY,
+            title = "支付宝",
+            text = "花呗自动还款成功，扣款¥1200.00"
+        )
+        assertTrue(huabeiRepay is ParseOutcome.Ignored)
+
+        val ccRepay = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_WECHAT,
+            title = "微信支付",
+            text = "信用卡还款成功¥3000.00"
+        )
+        assertTrue(ccRepay is ParseOutcome.Ignored)
+
+        // 用余额宝直接购物扣款绝不能被内部划转误杀
+        val yuebaoSpend = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_ALIPAY,
+            title = "支付宝",
+            text = "你已向星汐便利店付款成功12.50元（余额宝转出）"
+        )
+        assertTrue(yuebaoSpend is ParseOutcome.Matched)
+        val sp = (yuebaoSpend as ParseOutcome.Matched).payment
+        assertEquals(TransactionType.EXPENSE, sp.type)
+        assertEquals(1250L, sp.amountCents)
+    }
+
+    @Test
+    fun nonRedPacketSavedToBalanceAndOthersCompletedGroupCollectionHandledSafely() {
+        // 普通二维码收款页（含「已存入零钱」但无「红包」）绝不能被误判成微信红包
+        val qrIncome = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf("收款成功", "已存入零钱", "¥18.00", "完成"),
+            windowClassName = "com.tencent.mm.framework.app.UIPageFragmentActivity"
+        )
+        assertTrue(qrIncome is ParseOutcome.Matched)
+        val qp = (qrIncome as ParseOutcome.Matched).payment
+        assertEquals(TransactionType.INCOME, qp.type)
+        assertTrue(!qp.merchant.contains("红包"))
+
+        // 他人发起且「已收齐」的群收款（无「收到的钱将存入零钱」/「提醒群成员付款」）绝不能同步成本人收入
+        val othersDone = PaymentParser.parseGroupCollectionScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf("张三发起的群收款", "共¥125.12", "已收齐", "收到¥93.84", "3人已支付"),
+            windowClassName = "com.tencent.mm.plugin.aa.ui.PaylistAAUI"
+        )
+        assertEquals(null, othersDone)
+    }
+
+    @Test
+    fun merchantAwareDuplicateGuardAllowsDifferentNamedMerchantsWithin60s() {
+        val guard = DuplicateGuard()
+        val t0 = 1_700_000_000_000L
+        val normA = PaymentParser.normalizeMerchantForMatch("食堂一楼快餐")
+        val normB = PaymentParser.normalizeMerchantForMatch("蜜雪冰城")
+
+        guard.markSeen(PaymentChannel.WECHAT, TransactionType.EXPENSE, 1200L, t0, normA, RecordSource.AUTO_NOTIFICATION)
+
+        // 30 秒内不同具名商户的正式通知：放行（不误吞）
+        assertTrue(
+            !guard.isMemoryDuplicate(
+                PaymentChannel.WECHAT, TransactionType.EXPENSE, 1200L, t0 + 30_000L, 60, normB, RecordSource.AUTO_NOTIFICATION
+            )
+        )
+        // 30 秒内通知+无障碍双引擎同金额：依然拦截去重
+        assertTrue(
+            guard.isMemoryDuplicate(
+                PaymentChannel.WECHAT, TransactionType.EXPENSE, 1200L, t0 + 5_000L, 60, normB, RecordSource.AUTO_ACCESSIBILITY
+            )
+        )
+        // 30 秒内同一商户重发通知：依然拦截去重
+        assertTrue(
+            guard.isMemoryDuplicate(
+                PaymentChannel.WECHAT, TransactionType.EXPENSE, 1200L, t0 + 10_000L, 60, normA, RecordSource.AUTO_NOTIFICATION
+            )
+        )
+    }
+
+    @Test
+    fun unionPayAndMajorChineseBankSmsParsedAndPromoIgnored() {
+        // 1. 云闪付消费与退款
+        val upSpend = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_UNIONPAY,
+            title = "云闪付",
+            text = "您尾号1234银联卡在商户星汐超市消费¥36.50元"
+        )
+        assertTrue(upSpend is ParseOutcome.Matched)
+        val usp = (upSpend as ParseOutcome.Matched).payment
+        assertEquals(PaymentChannel.UNIONPAY, usp.channel)
+        assertEquals(TransactionType.EXPENSE, usp.type)
+        assertEquals(3650L, usp.amountCents)
+        assertEquals("星汐超市", usp.merchant)
+
+        val upRefund = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_UNIONPAY,
+            title = "云闪付",
+            text = "您尾号1234银联卡收到商户星汐超市退款¥36.50元"
+        )
+        assertTrue(upRefund is ParseOutcome.Matched)
+        assertTrue((upRefund as ParseOutcome.Matched).payment.isRefund)
+
+        // 2. 工商银行 95588 动账短信（含末尾余额，必须提取消费额 25.80 而非余额 800.00）
+        val icbc = PaymentParser.parseNotification(
+            packageName = "com.android.mms",
+            title = "95588",
+            text = "【工商银行】您尾号1234卡1月1日18:10消费(支付宝)25.80元，余额800.00元。"
+        )
+        assertTrue(icbc is ParseOutcome.Matched)
+        val ip = (icbc as ParseOutcome.Matched).payment
+        assertEquals(PaymentChannel.BANK, ip.channel)
+        assertEquals(TransactionType.EXPENSE, ip.type)
+        assertEquals(2580L, ip.amountCents)
+        assertEquals("工商银行(支付宝)", ip.merchant)
+
+        // 3. 建设银行 95533 & 农业银行 95599（含负号金额）
+        val ccb = PaymentParser.parseNotification(
+            packageName = "com.android.mms",
+            title = "95533",
+            text = "【建设银行】您尾号5678账户01月01日18时15分支出人民币38.50元（微信支付），活期余额1200.00元。"
+        )
+        assertTrue(ccb is ParseOutcome.Matched)
+        assertEquals(3850L, (ccb as ParseOutcome.Matched).payment.amountCents)
+
+        val abc = PaymentParser.parseNotification(
+            packageName = "com.android.mms",
+            title = "95599",
+            text = "【中国农业银行】您尾号9988账户完成一笔快捷支付交易，金额-45.00，余额500.00。"
+        )
+        assertTrue(abc is ParseOutcome.Matched)
+        assertEquals(4500L, (abc as ParseOutcome.Matched).payment.amountCents)
+
+        // 4. 银行验证码短信 & 支付宝非交易提醒必须忽略
+        val icbcOtp = PaymentParser.parseNotification(
+            packageName = "com.android.mms",
+            title = "95588",
+            text = "【工商银行】验证码882211，您正在进行消费25.80元验证。"
+        )
+        assertTrue(icbcOtp is ParseOutcome.Ignored)
+
+        val alipayPromo = PaymentParser.parseNotification(
+            packageName = PaymentParser.PKG_ALIPAY,
+            title = "支付宝",
+            text = "恭喜获得会员权益，本月最高立省15.00元"
+        )
+        assertTrue(alipayPromo is ParseOutcome.Ignored)
+    }
 }

@@ -168,10 +168,11 @@ class BackupCodecTest {
         val restored = BackupCodec.importJson(legacy)
         val skin = restored.skin!!
         assertEquals("cream_cheese", skin.presetId)
-        assertEquals(0.88f, skin.cardAlpha)
+        assertEquals(0.72f, skin.wallpaperAlpha)
+        assertEquals(0.72f, skin.cardAlpha)
         assertEquals(22, skin.cornerRadiusDp)
         assertEquals(1.0f, skin.fontScale)
         assertTrue(skin.stardustEnabled)
-        assertEquals(4f, skin.wallpaperBlurDp)
+        assertEquals(0f, skin.wallpaperBlurDp)
     }
 }

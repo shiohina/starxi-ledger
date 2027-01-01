@@ -54,9 +54,9 @@ fun FloatingStarlightDock(
         Surface(
             modifier = Modifier.fillMaxWidth(),
             shape = RoundedCornerShape(28.dp),
-            color = colors.card.copy(alpha = 0.94f),
+            color = colors.card.copy(alpha = (colors.card.alpha + 0.12f).coerceIn(0.42f, 0.94f)),
             border = BorderStroke(1.2.dp, colors.primary.copy(alpha = 0.30f)),
-            shadowElevation = 10.dp
+            shadowElevation = if (colors.card.alpha >= 0.78f) 6.dp else 0.dp
         ) {
             Row(
                 modifier = Modifier

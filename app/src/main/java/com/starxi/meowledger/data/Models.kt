@@ -14,13 +14,19 @@ object TransactionType {
 object PaymentChannel {
     const val WECHAT = "WECHAT"
     const val ALIPAY = "ALIPAY"
+    const val UNIONPAY = "UNIONPAY"
     const val CMB = "CMB"
+    const val BANK = "BANK"
     const val MANUAL = "MANUAL"
+
+    fun isBankFallback(channel: String): Boolean = channel == CMB || channel == BANK
 
     fun label(channel: String): String = when (channel) {
         WECHAT -> "微信支付"
         ALIPAY -> "支付宝"
+        UNIONPAY -> "云闪付"
         CMB -> "招商银行"
+        BANK -> "银行卡"
         else -> "手动记账"
     }
 }

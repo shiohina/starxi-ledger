@@ -176,9 +176,9 @@ fun RulesScreen(
                     }
                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("招商银行兜底（招行 App + 95555 短信）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
+                            Text("银行卡与云闪付兜底（主流银行短信/App + 云闪付）", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.textPrimary)
                             Text(
-                                text = "本地读取招行动账通知，与微信/支付宝自动跨通道去重",
+                                text = "本地读取云闪付与工农中建交招等主流银行动账通知，自动与微信/支付宝跨通道去重",
                                 fontSize = 11.sp,
                                 color = colors.textSecondary
                             )

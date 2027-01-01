@@ -298,8 +298,18 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
             if (saved != null) {
                 val old = prefs.settings.value.skin.wallpaperPath
                 if (old.isNotBlank() && old != saved) LocalAssetStorage.deleteFileIfExists(old)
-                prefs.update { it.copy(skin = it.skin.copy(wallpaperPath = saved)) }
-                postMessage("已应用自定义背景壁纸")
+                prefs.update { cur ->
+                    val s = cur.skin
+                    cur.copy(
+                        skin = s.copy(
+                            wallpaperPath = saved,
+                            wallpaperAlpha = if (s.wallpaperAlpha < 0.45f) 0.75f else s.wallpaperAlpha,
+                            wallpaperBlurDp = if (old.isBlank() && s.wallpaperBlurDp >= 3.5f) 0f else s.wallpaperBlurDp,
+                            cardAlpha = if (s.cardAlpha >= 0.82f) 0.65f else s.cardAlpha
+                        )
+                    )
+                }
+                postMessage("已应用背景壁纸，可在滑条微调可见度与卡片通透度")
             } else {
                 postMessage("壁纸导入失败，请换一张图片重试")
             }

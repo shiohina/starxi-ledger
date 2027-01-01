@@ -72,6 +72,14 @@ interface TransactionDao {
     ): List<TransactionEntity>
 
     @Query(
+        "SELECT * FROM transactions WHERE type = 'INCOME' AND channel = 'WECHAT' " +
+            "AND source = 'AUTO_NOTIFICATION' AND timestampMillis >= :sinceMillis " +
+            "AND (merchant LIKE '%群收款%' OR note LIKE '%群收款%') " +
+            "ORDER BY timestampMillis DESC LIMIT 50"
+    )
+    suspend fun findRecentWeChatGroupCollectionNotifIncomes(sinceMillis: Long): List<TransactionEntity>
+
+    @Query(
         "SELECT COALESCE(SUM(amountCents), 0) FROM transactions " +
             "WHERE type = 'EXPENSE' AND timestampMillis >= :startMillis AND timestampMillis < :endMillis"
     )

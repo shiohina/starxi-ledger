@@ -429,7 +429,9 @@ private fun ChannelTag(channel: String) {
     val (label, tint) = when (channel) {
         PaymentChannel.WECHAT -> "微信" to colors.wechat
         PaymentChannel.ALIPAY -> "支付宝" to colors.alipay
+        PaymentChannel.UNIONPAY -> "云闪付" to colors.income
         PaymentChannel.CMB -> "招行" to colors.expense
+        PaymentChannel.BANK -> "银行卡" to colors.expense
         else -> "手动" to colors.primary
     }
     Box(

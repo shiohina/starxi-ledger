@@ -42,6 +42,31 @@ class UserPreferences(context: Context) {
         val themeMode = runCatching { ThemeMode.valueOf(themeName ?: "") }
             .getOrDefault(ThemeMode.SYSTEM)
 
+        val rawWallpaperPath = prefs.getString(KEY_SKIN_WALLPAPER, "") ?: ""
+        var loadedWallpaperAlpha = prefs.getFloat(KEY_SKIN_WALLPAPER_ALPHA, 0.72f)
+        var loadedCardAlpha = prefs.getFloat(KEY_SKIN_CARD_ALPHA, 0.72f)
+        var loadedWallpaperBlur = prefs.getFloat(KEY_SKIN_WALLPAPER_BLUR, 0f)
+
+        // One-time v1.3.1 migration: lift legacy hazy wallpaper defaults so existing uploaded wallpapers become clearly visible
+        if (!prefs.getBoolean(KEY_SKIN_CLARITY_MIGRATED_V131, false)) {
+            val editor = prefs.edit().putBoolean(KEY_SKIN_CLARITY_MIGRATED_V131, true)
+            if (rawWallpaperPath.isNotBlank()) {
+                if (loadedWallpaperAlpha <= 0.30f) {
+                    loadedWallpaperAlpha = 0.75f
+                    editor.putFloat(KEY_SKIN_WALLPAPER_ALPHA, loadedWallpaperAlpha)
+                }
+                if (loadedWallpaperBlur >= 3.5f) {
+                    loadedWallpaperBlur = 0f
+                    editor.putFloat(KEY_SKIN_WALLPAPER_BLUR, loadedWallpaperBlur)
+                }
+                if (loadedCardAlpha >= 0.82f) {
+                    loadedCardAlpha = 0.65f
+                    editor.putFloat(KEY_SKIN_CARD_ALPHA, loadedCardAlpha)
+                }
+            }
+            editor.apply()
+        }
+
         val skin = CustomSkinConfig(
             presetId = prefs.getString(KEY_SKIN_PRESET, SkinPreset.STARLIGHT_XI.id)
                 ?: SkinPreset.STARLIGHT_XI.id,
@@ -51,16 +76,16 @@ class UserPreferences(context: Context) {
             customIncomeHex = prefs.getLong(KEY_SKIN_INCOME, SkinPreset.STARLIGHT_XI.incomeHex),
             customLightBgHex = prefs.getLong(KEY_SKIN_LIGHT_BG, SkinPreset.STARLIGHT_XI.lightBgHex),
             customDarkBgHex = prefs.getLong(KEY_SKIN_DARK_BG, SkinPreset.STARLIGHT_XI.darkBgHex),
-            wallpaperPath = prefs.getString(KEY_SKIN_WALLPAPER, "") ?: "",
-            wallpaperAlpha = prefs.getFloat(KEY_SKIN_WALLPAPER_ALPHA, 0.22f),
+            wallpaperPath = rawWallpaperPath,
+            wallpaperAlpha = loadedWallpaperAlpha,
             customAvatarPath = prefs.getString(KEY_SKIN_AVATAR, "") ?: "",
             companionName = prefs.getString(KEY_COMPANION_NAME, "汐") ?: "汐",
             userTitle = prefs.getString(KEY_USER_TITLE, "主人") ?: "主人",
-            cardAlpha = prefs.getFloat(KEY_SKIN_CARD_ALPHA, 0.88f),
+            cardAlpha = loadedCardAlpha,
             cornerRadiusDp = prefs.getInt(KEY_SKIN_CORNER_RADIUS, 22),
             fontScale = prefs.getFloat(KEY_SKIN_FONT_SCALE, 1.0f),
             stardustEnabled = prefs.getBoolean(KEY_SKIN_STARDUST, true),
-            wallpaperBlurDp = prefs.getFloat(KEY_SKIN_WALLPAPER_BLUR, 4f)
+            wallpaperBlurDp = loadedWallpaperBlur
         )
 
         val legacyExpense = prefs.getString(KEY_VOICE_EXPENSE_AUDIO, null)
@@ -163,18 +188,40 @@ class UserPreferences(context: Context) {
         _settings.value = next
     }
 
-    fun getGroupCollectionRecordedCents(collectionKey: String): Long {
-        val raw = prefs.getString(KEY_AA_RECORDED_MAP, null) ?: return 0L
+    fun getGroupCollectionRecordedCents(collectionKey: String): Long =
+        getGroupCollectionWatermark(collectionKey).first
+
+    fun getGroupCollectionWatermark(collectionKey: String): Pair<Long, Long> {
+        val raw = prefs.getString(KEY_AA_RECORDED_MAP, null) ?: return 0L to 0L
         return runCatching {
-            JSONObject(raw).optLong(collectionKey, 0L).coerceAtLeast(0L)
-        }.getOrDefault(0L)
+            val root = JSONObject(raw)
+            val entry = root.opt(collectionKey) ?: return@runCatching 0L to 0L
+            when (entry) {
+                is JSONObject -> {
+                    val cents = entry.optLong("cents", 0L).coerceAtLeast(0L)
+                    val at = entry.optLong("at", 0L).coerceAtLeast(0L)
+                    cents to at
+                }
+                is Number -> entry.toLong().coerceAtLeast(0L) to 0L
+                else -> 0L to 0L
+            }
+        }.getOrDefault(0L to 0L)
     }
 
-    fun saveGroupCollectionRecordedCents(collectionKey: String, recordedCents: Long) {
+    fun saveGroupCollectionRecordedCents(
+        collectionKey: String,
+        recordedCents: Long,
+        updatedAtMillis: Long = System.currentTimeMillis()
+    ) {
         val obj = runCatching {
             JSONObject(prefs.getString(KEY_AA_RECORDED_MAP, "{}") ?: "{}")
         }.getOrDefault(JSONObject())
-        obj.put(collectionKey, recordedCents.coerceAtLeast(0L))
+        obj.put(
+            collectionKey,
+            JSONObject()
+                .put("cents", recordedCents.coerceAtLeast(0L))
+                .put("at", updatedAtMillis.coerceAtLeast(0L))
+        )
         // Keep map bounded to latest 40 collections
         val keys = obj.keys().asSequence().toList()
         if (keys.size > 40) {
@@ -274,6 +321,7 @@ class UserPreferences(context: Context) {
         private const val KEY_SKIN_FONT_SCALE = "skin_font_scale"
         private const val KEY_SKIN_STARDUST = "skin_stardust"
         private const val KEY_SKIN_WALLPAPER_BLUR = "skin_wallpaper_blur"
+        private const val KEY_SKIN_CLARITY_MIGRATED_V131 = "skin_clarity_migrated_v131"
 
         private const val KEY_VOICE_TTS = "voice_tts"
         private const val KEY_VOICE_NAME = "voice_name"
