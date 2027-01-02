@@ -24,6 +24,7 @@ data class CashierDraft(
     val rawText: String,
     val sawAuthStep: Boolean,
     val isAuthSubmitting: Boolean = false,
+    val sourceClassName: String = "",
     val type: String = TransactionType.EXPENSE,
     val capturedAtMillis: Long = System.currentTimeMillis()
 )
@@ -194,9 +195,9 @@ object PaymentParser {
         "全部账单", "月账单", "收支分析", "统计分析", "账单搜索", "筛选账单"
     )
 
+    // 仅保留单笔历史账单详情页独有词（绝不放「交易单号/商户单号」，因为很多线下聚合码实时支付成功页也会印单号！）
     private val billDetailMarkers = listOf(
-        "账单详情", "交易单号", "商户单号", "商家订单号",
-        "对订单有疑惑", "对此订单有疑问", "在此商户的交易", "账单服务"
+        "账单详情", "对订单有疑惑", "对此订单有疑问", "在此商户的交易", "账单服务", "申请电子回单"
     )
 
     private val blockedAccessibilityClassHints = listOf(
@@ -527,7 +528,10 @@ object PaymentParser {
         val cleaned = mergeSplitCurrencyLines(rawCleaned)
         val joined = cleaned.joinToString("\n")
 
-        // 0. 严禁把微信/支付宝聊天主界面、群聊窗口、账单列表或历史详情页当成新交易入账
+        // 0. 严禁把微信/支付宝聊天主界面、群聊窗口、账单列表或单笔历史账单详情页当成新交易入账
+        if (isBillDetailScreen(joined)) {
+            return ParseOutcome.Ignored("单笔历史账单详情页，非实时交易完成页")
+        }
         if (isChatOrBillListScreen(windowClassName, cleaned, joined)) {
             return ParseOutcome.Ignored("聊天窗口或历史账单列表，非独立交易结果页")
         }
@@ -702,7 +706,7 @@ object PaymentParser {
         val cleaned = mergeSplitCurrencyLines(rawCleaned)
         val joined = cleaned.joinToString("\n")
 
-        if (isChatOrBillListScreen(windowClassName, cleaned, joined)) {
+        if (isBillDetailScreen(joined) || isChatOrBillListScreen(windowClassName, cleaned, joined)) {
             return null
         }
 
@@ -723,8 +727,12 @@ object PaymentParser {
         val isCashierClass = clsLower.contains("walletpay") || clsLower.contains("cashier") ||
             clsLower.contains("remittance") || clsLower.contains("luckymoneyprepare") ||
             clsLower.contains("wxaliteapp") || clsLower.contains("liteapp")
-        // 扫码输金额的聚合码页面（带「添加备注 / 去绑定 / 付款给」且非收银台弹窗）不提前挂草稿，防敲数字中途误触发
-        if (!isCashierClass && (joined.contains("添加备注") || joined.contains("去绑定"))) {
+        val hasActiveCashierOverlayCue = listOf(
+            "使用密码", "请输入支付密码", "确认支付", "立即支付", "确认付款", "立即付款", "付款方式", "使用指纹", "指纹验证"
+        ).any { joined.contains(it) }
+        // 扫码输金额的聚合码页面（带「添加备注 / 去绑定」且尚未弹起微信/支付宝收银台）不提前挂草稿，防敲数字中途误触发；
+        // 一旦真正弹起收银台（含使用密码/付款方式/确认支付），即使底层窗口仍残留「添加备注」也不再拦住收银台草稿
+        if (!isCashierClass && !hasActiveCashierOverlayCue && (joined.contains("添加备注") || joined.contains("去绑定"))) {
             return null
         }
         val hasCashierCue = isCashierClass || cashierHints.any { joined.contains(it) }
@@ -765,6 +773,7 @@ object PaymentParser {
             rawText = cleaned.take(10).joinToString(" | "),
             sawAuthStep = sawAuth,
             isAuthSubmitting = isCompactAuthPayState,
+            sourceClassName = windowClassName,
             type = TransactionType.EXPENSE
         )
     }
@@ -1121,6 +1130,9 @@ object PaymentParser {
         return false
     }
 
+    private fun isBillDetailScreen(joined: String): Boolean =
+        billDetailMarkers.any { joined.contains(it) }
+
     private fun isChatOrBillListScreen(
         windowClassName: String,
         cleaned: List<String>,
@@ -1136,10 +1148,6 @@ object PaymentParser {
         if (billListMarkers.any { joined.contains(it) }) {
             return true
         }
-        // 严禁把单笔历史账单详情页当成实时支付完成页（防止付完款 2~9 分钟内点看账单详情导致双记）
-        if (billDetailMarkers.any { joined.contains(it) }) {
-            return true
-        }
         // 群聊窗口标题通常在最顶部带人数括号，如 “相亲相爱一家人(28)”，需排除银行卡尾号如 “招商银行储蓄卡(1234)”
         val hasGroupTitle = cleaned.take(3).any { line ->
             groupTitlePattern.matches(line) &&
@@ -1149,8 +1157,7 @@ object PaymentParser {
                 !line.contains("尾号")
         }
         if (hasGroupTitle &&
-            !joined.contains("支付成功") &&
-            !joined.contains("付款成功") &&
+            completionAnchors.none { joined.contains(it) } &&
             !joined.contains("已存入零钱") &&
             cashierHints.none { joined.contains(it) }
         ) {

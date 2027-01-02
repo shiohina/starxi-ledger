@@ -3,7 +3,7 @@
 > 由汐守护账本，由 Xi & Lan 一起造出来。
 
 一款纯离线、二次元陪伴风的 Android 自动记账 App。
-包名：`com.starxi.meowledger` · 当前版本：`1.4.0`（versionCode 17） · 技术栈：Kotlin + Jetpack Compose + Room · 最低系统：Android 8.0（minSdk 26），targetSdk 35。
+包名：`com.starxi.meowledger` · 当前版本：`1.4.1`（versionCode 18） · 技术栈：Kotlin + Jetpack Compose + Room · 最低系统：Android 8.0（minSdk 26），targetSdk 35。
 
 默认看板娘是「汐」，默认称呼你为「主人」，内置二次元陪伴语气、账本通知、离线语音播报与角色原声语音包。
 

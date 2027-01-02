@@ -959,4 +959,35 @@ class PaymentParserTest {
         )
         assertTrue(alipayPromo is ParseOutcome.Ignored)
     }
+
+    @Test
+    fun canteenQrSuccessPageWithOrderNumberAndMiniProgramCashierRecorded() {
+        // 1. 食堂/银行聚合码实时支付成功页带「交易单号 / 商户单号」绝不能被历史账单详情规则误杀
+        val canteenSuccess = PaymentParser.parseAccessibilityScreen(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf(
+                "支付成功", "第一食堂(02)", "¥14.50",
+                "交易单号", "4200001234567890", "商户单号", "M20270102001", "完成"
+            ),
+            windowClassName = "com.tencent.mm.plugin.appbrand.ui.AppBrandUI00"
+        )
+        assertTrue(canteenSuccess is ParseOutcome.Matched)
+        val cp = (canteenSuccess as ParseOutcome.Matched).payment
+        assertEquals(1450L, cp.amountCents)
+        assertEquals(TransactionType.EXPENSE, cp.type)
+        assertEquals("第一食堂(02)", cp.merchant)
+
+        // 2. 小程序扫码页弹起微信收银台（底层窗口残留「添加备注/去绑定」）仍必须正常挂载草稿
+        val miniProgCashier = PaymentParser.parseCashierDraft(
+            packageName = PaymentParser.PKG_WECHAT,
+            screenLines = listOf(
+                "关闭", "使用密码", "第一食堂", "¥14.50", "付款方式，已选择零钱", "支付",
+                "添加备注", "去绑定"
+            ),
+            windowClassName = "com.tencent.mm.plugin.appbrand.ui.AppBrandUI00"
+        )
+        assertTrue(miniProgCashier != null)
+        assertEquals(1450L, miniProgCashier!!.amountCents)
+        assertEquals("第一食堂", miniProgCashier.merchant)
+    }
 }

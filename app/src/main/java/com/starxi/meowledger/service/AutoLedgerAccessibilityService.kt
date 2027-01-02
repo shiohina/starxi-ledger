@@ -158,11 +158,14 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
                 if (entries.isEmpty()) continue
 
                 val merged = LinkedHashSet<String>()
+                var activeWindowLines: List<String> = emptyList()
                 var rootClassName = ""
-                for ((root, cls) in entries) {
+                for ((idx, entry) in entries.withIndex()) {
+                    val (root, cls) = entry
                     if (rootClassName.isBlank() && cls.isNotBlank()) rootClassName = cls
                     val local = ArrayList<String>(64)
                     collectNodeTexts(root, local, maxDepth = 28, maxItems = 180)
+                    if (idx == 0) activeWindowLines = local
                     for (line in local) {
                         if (merged.size >= 360) break
                         merged.add(line)
@@ -192,8 +195,9 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
                     continue
                 }
 
-                // Check if this is an active Cashier sheet (EXPENSE) or pending transfer receive page (INCOME)
-                val draft = PaymentParser.parseCashierDraft(pkg, lines, className)
+                // 优先用顶层活跃窗口单独识别收银台草稿，防止底层扫码小程序残留的「添加备注/去绑定」污染精简提交态
+                val draft = (if (activeWindowLines.isNotEmpty()) PaymentParser.parseCashierDraft(pkg, activeWindowLines, className) else null)
+                    ?: PaymentParser.parseCashierDraft(pkg, lines, className)
                     ?: PaymentParser.parsePendingReceiveDraft(pkg, lines, className)
                 if (draft != null) {
                     armPendingDraft(draft)
@@ -311,11 +315,17 @@ class AutoLedgerAccessibilityService : AccessibilityService() {
         val activePkg = activeRoot?.packageName?.toString().orEmpty()
         runCatching { activeRoot?.recycle() }
 
-        // Still inside WeChat/Alipay — check if we already returned to LauncherUI/ChattingUI after confirming auth
+        // Still inside WeChat/Alipay — check if cashier already exited back to chat or QR mini-program/WebView after confirming auth
         if (activePkg == draft.packageName) {
             val curCls = lastClassNameByPkg[draft.packageName].orEmpty().lowercase()
-            val returnedToChat = curCls.contains("launcherui") || curCls.contains("chattingui")
-            if (returnedToChat && pendingUserConfirmed && now - lastCancelClickAt >= CANCEL_COOLDOWN_MS) {
+            val draftCls = draft.sourceClassName.lowercase()
+            val fromCashierSheet = draftCls.contains("liteapp") || draftCls.contains("walletpay") ||
+                draftCls.contains("cashier") || draftCls.contains("remittance")
+            val exitedCashierInsideApp =
+                curCls.contains("launcherui") ||
+                curCls.contains("chattingui") ||
+                (fromCashierSheet && (curCls.contains("appbrand") || curCls.contains("webview") || curCls.contains("scanui")))
+            if (exitedCashierInsideApp && (pendingUserConfirmed || draft.isAuthSubmitting) && now - lastCancelClickAt >= CANCEL_COOLDOWN_MS) {
                 clearPendingDraft()
                 mainHandler.postDelayed({
                     if (System.currentTimeMillis() - lastCancelClickAt < CANCEL_COOLDOWN_MS) return@postDelayed
